@@ -2,137 +2,114 @@ import 'package:flutter/material.dart';
 import 'player_stats_screen.dart';
 import 'package:provider/provider.dart';
 import '../services/data_service.dart';
+import '../services/leaderboard.dart';
 import '../models/player_model.dart';
 import '../widgets/player_avatar.dart';
 import '../theme/app_theme.dart';
 import '../core/util/player_search.dart';
 import '../widgets/player_search_field.dart';
 
-enum _SortMode {
-  avgVote,
-  mvp,
-  hustle,
-  bestGoal,
-  goals,
-  matches
-} // ✅ aggiunto matches
+const _podiumColors = [
+  Color(0xFFFFD700), // oro
+  Color(0xFFB8B8B8), // argento
+  Color(0xFFCD7F32), // bronzo
+];
+
+const _modes = [
+  (value: LeaderboardMetric.avgVote, label: 'Voto Medio', emoji: '⭐'),
+  (value: LeaderboardMetric.mvp, label: 'MVP', emoji: '👑'),
+  (value: LeaderboardMetric.hustle, label: 'Più Combattivo', emoji: '🔥'),
+  (value: LeaderboardMetric.bestGoal, label: 'Best Goal', emoji: '⚽'),
+  (value: LeaderboardMetric.goals, label: 'Gol Segnati', emoji: '🥅'),
+  (value: LeaderboardMetric.matches, label: 'Partite Giocate', emoji: '📊'),
+];
+
+Color _voteColor(double avg) {
+  if (avg >= 8.0) return AppTheme.accentGreen;
+  if (avg >= 6.5) return AppTheme.accentGold;
+  if (avg >= 5.0) return AppTheme.accentOrange;
+  return AppTheme.accentRed;
+}
+
+/// Colore del valore di [entry] nella metrica [metric].
+Color _valueColor(LeaderboardMetric metric, LeaderboardEntry entry) =>
+    switch (metric) {
+      LeaderboardMetric.avgVote => _voteColor(entry.avgVote),
+      LeaderboardMetric.mvp => AppTheme.accentGold,
+      LeaderboardMetric.hustle => AppTheme.accentOrange,
+      LeaderboardMetric.bestGoal => AppTheme.accentGreen,
+      LeaderboardMetric.goals => AppTheme.accentRed,
+      LeaderboardMetric.matches => AppTheme.accentBlue,
+    };
+
+String _valueLabel(LeaderboardMetric metric, LeaderboardEntry entry) =>
+    metric == LeaderboardMetric.avgVote
+        ? entry.avgVote.toStringAsFixed(1)
+        : '${entry.valueFor(metric)}';
 
 class StatsScreen extends StatefulWidget {
-  const StatsScreen({super.key});
+  /// Data di riferimento per il filtro "anno corrente" (iniettabile nei test).
+  final DateTime? today;
+
+  const StatsScreen({this.today, super.key});
 
   @override
   State<StatsScreen> createState() => _StatsScreenState();
 }
 
 class _StatsScreenState extends State<StatsScreen> {
-  _SortMode _mode = _SortMode.matches;
+  LeaderboardMetric _mode = LeaderboardMetric.matches;
+  LeaderboardPeriod _period = LeaderboardPeriod.allTime;
   String _query = '';
 
-  static const _modes = [
-    {'value': _SortMode.avgVote, 'label': 'Voto Medio', 'emoji': '⭐'},
-    {'value': _SortMode.mvp, 'label': 'MVP', 'emoji': '👑'},
-    {'value': _SortMode.hustle, 'label': 'Più Combattivo', 'emoji': '🔥'},
-    {'value': _SortMode.bestGoal, 'label': 'Best Goal', 'emoji': '⚽'},
-    {'value': _SortMode.goals, 'label': 'Gol Segnati', 'emoji': '🥅'}, // ✅
-    {
-      'value': _SortMode.matches,
-      'label': 'Partite Giocate',
-      'emoji': '📊'
-    }, // ✅
-  ];
+  Color _modeAccent() => switch (_mode) {
+        LeaderboardMetric.avgVote => AppTheme.accentBlue,
+        LeaderboardMetric.mvp => AppTheme.accentGold,
+        LeaderboardMetric.hustle => AppTheme.accentOrange,
+        LeaderboardMetric.bestGoal => AppTheme.accentGreen,
+        LeaderboardMetric.goals => AppTheme.accentRed,
+        LeaderboardMetric.matches => AppTheme.accentBlue,
+      };
 
-  Color _voteColor(double avg) {
-    if (avg >= 8.0) return AppTheme.accentGreen;
-    if (avg >= 6.5) return AppTheme.accentGold;
-    if (avg >= 5.0) return AppTheme.accentOrange;
-    return AppTheme.accentRed;
-  }
+  void _openPlayer(PlayerModel player) => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => PlayerStatsScreen(player: player)),
+      );
 
-  Color _modeAccent() {
-    switch (_mode) {
-      case _SortMode.avgVote:
-        return AppTheme.accentBlue;
-      case _SortMode.mvp:
-        return AppTheme.accentGold;
-      case _SortMode.hustle:
-        return AppTheme.accentOrange;
-      case _SortMode.bestGoal:
-        return AppTheme.accentGreen;
-      case _SortMode.goals:
-        return AppTheme.accentRed; // ✅
-      case _SortMode.matches:
-        return AppTheme.accentBlue; // ✅ (colore neutro, stat di presenza)
+  /// Nota sotto i filtri: periodo vuoto o soglia del voto medio.
+  String? _hint(Leaderboard board) {
+    if (board.matchCount == 0) return 'Nessuna partita in questo periodo';
+    if (_mode == LeaderboardMetric.avgVote && board.minVotes > 1) {
+      return 'In classifica con almeno ${board.minVotes} voti';
     }
-  }
-
-  num _sortValue(PlayerModel player, Map<String, Map<String, dynamic>> stats) {
-    switch (_mode) {
-      case _SortMode.avgVote:
-        return stats[player.id]!['avgVote'] as double;
-      case _SortMode.mvp:
-        return player.mvpCount;
-      case _SortMode.hustle:
-        return player.hustleCount;
-      case _SortMode.bestGoal:
-        return player.bestGoalCount;
-      case _SortMode.goals:
-        return stats[player.id]!['goals'] as int; // ✅ calcolato dalle partite
-      case _SortMode.matches:
-        return stats[player.id]!['games'] as int; // ✅ partite giocate
-    }
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
     final data = Provider.of<DataService>(context);
-    final players = data.getAllPlayers();
-    final matches = data.getAllMatches();
+    final today = widget.today ?? DateTime.now();
+    final board = Leaderboard.compute(
+      players: data.getAllPlayers(),
+      matches: data.getAllMatches(),
+      metric: _mode,
+      period: _period,
+      today: today,
+    );
 
-    // Calcola statistiche voto per ogni giocatore
-    final stats = <String, Map<String, dynamic>>{};
-    for (final player in players) {
-      int gamesPlayed = 0;
-      double totalVotes = 0;
-      int votesCount = 0;
-      for (final match in matches) {
-        if (match.teamA.contains(player.id) ||
-            match.teamB.contains(player.id)) {
-          gamesPlayed++;
-          if (match.votes.containsKey(player.id)) {
-            totalVotes += match.votes[player.id]!;
-            votesCount++;
-          }
-        }
-      }
-      // ✅ calcola gol totali direttamente dalle partite (fonte di verità)
-      int goalsFromMatches = 0;
-      for (final match in matches) {
-        goalsFromMatches += match.goals[player.id] ?? 0;
-      }
-      stats[player.id] = {
-        'games': gamesPlayed,
-        'avgVote': votesCount > 0 ? totalVotes / votesCount : 0.0,
-        'votes': votesCount,
-        'goals': goalsFromMatches, // ✅
-      };
-    }
-
-    // Ordina per modalità selezionata (decrescente), poi per nome
-    final sorted = [...players]..sort((a, b) {
-        final diff = _sortValue(b, stats).compareTo(_sortValue(a, stats));
-        if (diff != 0) return diff;
-        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-      });
-
-    // Filtra dopo l'ordinamento così ogni giocatore mantiene la sua
-    // posizione reale in classifica anche durante la ricerca.
-    final visible = [
-      for (var i = 0; i < sorted.length; i++)
-        if (matchesPlayerQuery(sorted[i].name, _query))
-          (rank: i + 1, player: sorted[i]),
+    // Il podio c'è solo se i primi tre hanno un valore e non si sta cercando:
+    // durante la ricerca ogni giocatore resta una riga con la sua posizione.
+    final entries = board.entries;
+    final showPodium = _query.isEmpty &&
+        entries.length >= 3 &&
+        entries.take(3).every((e) => e.qualified && e.valueFor(_mode) > 0);
+    final rows = [
+      for (final e in showPodium ? entries.skip(3) : entries)
+        if (matchesPlayerQuery(e.player.name, _query)) e,
     ];
 
     final accent = _modeAccent();
+    final hint = _hint(board);
 
     return Scaffold(
       backgroundColor: AppTheme.bg,
@@ -146,89 +123,67 @@ class _StatsScreenState extends State<StatsScreen> {
       ),
       body: Column(
         children: [
-          // ── Dropdown selezione classifica ─────────────────────
+          // ── Filtri: metrica + periodo ─────────────────────────
           Container(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
             decoration: BoxDecoration(
               color: AppTheme.surface,
               border: Border(bottom: BorderSide(color: AppTheme.border)),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                    width: 3,
-                    height: 18,
-                    color: accent,
-                    margin: const EdgeInsets.only(right: 10)),
-                FifaLabel('Classifica per',
-                    color: AppTheme.textSecondary, fontSize: 10),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: accent.withValues(alpha: 0.35)),
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<_SortMode>(
-                        value: _mode,
-                        isDense: true,
-                        dropdownColor: AppTheme.surfaceAlt,
-                        icon: Icon(Icons.keyboard_arrow_down_rounded,
-                            color: accent, size: 18),
-                        items: _modes.map((m) {
-                          final v = m['value'] as _SortMode;
-                          final isSelected = v == _mode;
-                          return DropdownMenuItem<_SortMode>(
-                            value: v,
-                            child: Row(
-                              children: [
-                                Text(m['emoji'] as String,
-                                    style: const TextStyle(fontSize: 16)),
-                                const SizedBox(width: 8),
-                                Text(
-                                  (m['label'] as String).toUpperCase(),
-                                  style: TextStyle(
-                                    color: isSelected
-                                        ? accent
-                                        : AppTheme.textPrimary,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 1.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }).toList(),
-                        onChanged: (v) {
-                          if (v != null) setState(() => _mode = v);
-                        },
-                        selectedItemBuilder: (_) => _modes
-                            .map((m) => Row(
-                                  children: [
-                                    Text(m['emoji'] as String,
-                                        style: const TextStyle(fontSize: 15)),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      (m['label'] as String).toUpperCase(),
-                                      style: TextStyle(
-                                        color: accent,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w900,
-                                        letterSpacing: 1.5,
-                                      ),
-                                    ),
-                                  ],
-                                ))
-                            .toList(),
+                Row(
+                  children: [
+                    Container(
+                        width: 3,
+                        height: 18,
+                        color: accent,
+                        margin: const EdgeInsets.only(right: 10)),
+                    // Etichetta e menu si dividono la riga: su schermi
+                    // stretti o testo ingrandito l'etichetta si rimpicciolisce.
+                    Expanded(
+                      flex: 2,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: FifaLabel('Classifica per',
+                            color: AppTheme.textSecondary, fontSize: 10),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 3, child: _buildModeDropdown(accent)),
+                  ],
                 ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    for (final (i, p) in [
+                      (LeaderboardPeriod.allTime, 'Sempre'),
+                      (LeaderboardPeriod.thisYear, '${today.year}'),
+                      (
+                        LeaderboardPeriod.last10,
+                        'Ultime ${Leaderboard.lastMatchesWindow}'
+                      ),
+                    ].indexed) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      Expanded(
+                        child: _PeriodChip(
+                          label: p.$2,
+                          selected: _period == p.$1,
+                          accent: accent,
+                          onTap: () => setState(() => _period = p.$1),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (hint != null) ...[
+                  const SizedBox(height: 8),
+                  Text(hint,
+                      style:
+                          TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                ],
               ],
             ),
           ),
@@ -240,9 +195,9 @@ class _StatsScreenState extends State<StatsScreen> {
                 PlayerSearchField(onChanged: (v) => setState(() => _query = v)),
           ),
 
-          // ── Lista giocatori ───────────────────────────────────
+          // ── Podio + lista giocatori ───────────────────────────
           Expanded(
-            child: visible.isEmpty
+            child: rows.isEmpty && !showPodium
                 ? Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -258,279 +213,541 @@ class _StatsScreenState extends State<StatsScreen> {
                 : ListView.builder(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 10),
-                    itemCount: visible.length,
+                    itemCount: rows.length + (showPodium ? 1 : 0),
                     itemBuilder: (context, i) {
-                      final player = visible[i].player;
-                      final rank = visible[i].rank;
-                      final isFirst = rank == 1;
-                      final isSecond = rank == 2;
-                      final isThird = rank == 3;
-                      const podiumGold = Color(0xFFFFD700);
-                      const podiumSilver = Color(0xFFB8B8B8);
-                      const podiumBronze = Color(0xFFCD7F32);
-                      final podiumColor = isFirst
-                          ? podiumGold
-                          : isSecond
-                              ? podiumSilver
-                              : isThird
-                                  ? podiumBronze
-                                  : null;
-                      final games = stats[player.id]!['games'] as int;
-                      final avgVote = stats[player.id]!['avgVote'] as double;
-                      final isEmpty = _sortValue(player, stats) == 0;
-
-                      final boxColor = switch (_mode) {
-                        _SortMode.avgVote => _voteColor(avgVote),
-                        _SortMode.mvp => AppTheme.accentGold,
-                        _SortMode.hustle => AppTheme.accentOrange,
-                        _SortMode.bestGoal => AppTheme.accentGreen,
-                        _SortMode.goals => AppTheme.accentRed, // ✅
-                        _SortMode.matches => AppTheme.accentBlue, // ✅
-                      };
-
-                      final boxMain = switch (_mode) {
-                        _SortMode.avgVote => avgVote.toStringAsFixed(1),
-                        _SortMode.mvp => '${player.mvpCount}',
-                        _SortMode.hustle => '${player.hustleCount}',
-                        _SortMode.bestGoal => '${player.bestGoalCount}',
-                        _SortMode.goals =>
-                          '${(stats[player.id]!["goals"] as int)}', // ✅
-                        _SortMode.matches =>
-                          '${(stats[player.id]!["games"] as int)}', // ✅
-                      };
-
-                      final boxSub = switch (_mode) {
-                        _SortMode.avgVote => 'MEDIA',
-                        _SortMode.mvp => '👑',
-                        _SortMode.hustle => '🔥',
-                        _SortMode.bestGoal => '⚽',
-                        _SortMode.goals => '🥅', // ✅
-                        _SortMode.matches => '📊', // ✅
-                      };
-
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => PlayerStatsScreen(player: player),
-                          ),
-                        ),
-                        child: Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          decoration: BoxDecoration(
-                            gradient: podiumColor != null && !isEmpty
-                                ? LinearGradient(
-                                    begin: Alignment.centerLeft,
-                                    end: Alignment.centerRight,
-                                    colors: [
-                                      podiumColor.withValues(
-                                          alpha: isFirst ? 0.18 : 0.10),
-                                      podiumColor.withValues(alpha: 0.04),
-                                    ],
-                                  )
-                                : null,
-                            color: podiumColor == null || isEmpty
-                                ? AppTheme.surface
-                                : null,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: podiumColor != null && !isEmpty
-                                  ? podiumColor.withValues(
-                                      alpha: isFirst ? 0.6 : 0.4)
-                                  : AppTheme.border,
-                              width: podiumColor != null ? 1.5 : 1,
-                            ),
-                            boxShadow: podiumColor != null && !isEmpty
-                                ? [
-                                    BoxShadow(
-                                      color: podiumColor.withValues(
-                                          alpha: isFirst ? 0.20 : 0.10),
-                                      blurRadius: isFirst ? 20 : 10,
-                                    )
-                                  ]
-                                : null,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 12),
-                            child: Row(
-                              children: [
-                                // Rank
-                                SizedBox(
-                                  width: 28,
-                                  child: Text(
-                                    isFirst
-                                        ? '🥇'
-                                        : isSecond
-                                            ? '🥈'
-                                            : isThird
-                                                ? '🥉'
-                                                : '#$rank',
-                                    style: TextStyle(
-                                      color: podiumColor ?? AppTheme.textMuted,
-                                      fontSize: podiumColor != null ? 20 : 11,
-                                      fontWeight: FontWeight.w900,
-                                      letterSpacing: 1,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                PlayerAvatar(
-                                    name: player.name,
-                                    icon: player.icon,
-                                    imagePath: player.imagePath,
-                                    radius: 24),
-                                const SizedBox(width: 14),
-                                // Info
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        player.name.toUpperCase(),
-                                        style: TextStyle(
-                                          color: AppTheme.textPrimary,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: 1.5,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 5),
-                                      Row(
-                                        children: [
-                                          FifaBadge(player.role,
-                                              color: switch (player.role) {
-                                                'P' => AppTheme.accentGold,
-                                                'D' => AppTheme.accentBlue,
-                                                'C' => AppTheme.accentGreen,
-                                                'A' => AppTheme.accentRed,
-                                                _ => AppTheme.textMuted,
-                                              }),
-                                          const SizedBox(width: 6),
-                                          Text('$games partite',
-                                              style: TextStyle(
-                                                  color: AppTheme.textSecondary,
-                                                  fontSize: 11)),
-                                        ],
-                                      ),
-                                      // Badge premi secondari + gol
-                                      if (player.mvpCount > 0 ||
-                                          player.hustleCount > 0 ||
-                                          player.bestGoalCount > 0 ||
-                                          (stats[player.id]!['goals'] as int) >
-                                              0) ...[
-                                        const SizedBox(height: 6),
-                                        Row(
-                                          children: [
-                                            if (player.mvpCount > 0) ...[
-                                              _AwardCounter(
-                                                  emoji: '👑',
-                                                  count: player.mvpCount,
-                                                  color: AppTheme.accentGold,
-                                                  highlight:
-                                                      _mode == _SortMode.mvp),
-                                              const SizedBox(width: 5),
-                                            ],
-                                            if (player.hustleCount > 0) ...[
-                                              _AwardCounter(
-                                                  emoji: '🔥',
-                                                  count: player.hustleCount,
-                                                  color: AppTheme.accentOrange,
-                                                  highlight: _mode ==
-                                                      _SortMode.hustle),
-                                              const SizedBox(width: 5),
-                                            ],
-                                            if (player.bestGoalCount > 0) ...[
-                                              _AwardCounter(
-                                                  emoji: '⚽',
-                                                  count: player.bestGoalCount,
-                                                  color: AppTheme.accentGreen,
-                                                  highlight: _mode ==
-                                                      _SortMode.bestGoal),
-                                              const SizedBox(width: 5),
-                                            ],
-                                            // ✅ Gol totali calcolati dalle partite
-                                            if ((stats[player.id]!['goals']
-                                                    as int) >
-                                                0)
-                                              _AwardCounter(
-                                                  emoji: '🥅',
-                                                  count:
-                                                      stats[player.id]!['goals']
-                                                          as int,
-                                                  color: AppTheme.accentRed,
-                                                  highlight:
-                                                      _mode == _SortMode.goals),
-                                          ],
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                // Box metrica principale
-                                Container(
-                                  width: 58,
-                                  height: 58,
-                                  decoration: BoxDecoration(
-                                    color: isEmpty
-                                        ? AppTheme.surfaceAlt
-                                        : boxColor.withValues(alpha: 0.1),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: isEmpty
-                                          ? AppTheme.border
-                                          : boxColor.withValues(alpha: 0.45),
-                                      width: 1.5,
-                                    ),
-                                  ),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        isEmpty ? '—' : boxMain,
-                                        style: TextStyle(
-                                          color: isEmpty
-                                              ? AppTheme.textMuted
-                                              : boxColor,
-                                          fontSize: _mode == _SortMode.avgVote
-                                              ? 20
-                                              : 22,
-                                          fontWeight: FontWeight.w900,
-                                          height: 1,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        isEmpty ? '' : boxSub,
-                                        style: TextStyle(
-                                          color: isEmpty
-                                              ? Colors.transparent
-                                              : boxColor.withValues(alpha: 0.6),
-                                          fontSize: _mode == _SortMode.avgVote
-                                              ? 9
-                                              : 14,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing:
-                                              _mode == _SortMode.avgVote
-                                                  ? 1.5
-                                                  : 0,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                      if (showPodium && i == 0) {
+                        return _Podium(
+                          top: entries.take(3).toList(),
+                          metric: _mode,
+                          onTap: _openPlayer,
+                        );
+                      }
+                      final entry = rows[i - (showPodium ? 1 : 0)];
+                      return _LeaderboardRow(
+                        entry: entry,
+                        metric: _mode,
+                        topValue: board.topValue,
+                        onTap: () => _openPlayer(entry.player),
                       );
                     },
                   ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildModeDropdown(Color accent) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: accent.withValues(alpha: 0.35)),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<LeaderboardMetric>(
+            value: _mode,
+            isDense: true,
+            isExpanded: true,
+            dropdownColor: AppTheme.surfaceAlt,
+            icon: Icon(Icons.keyboard_arrow_down_rounded,
+                color: accent, size: 18),
+            items: [
+              for (final m in _modes)
+                DropdownMenuItem<LeaderboardMetric>(
+                  value: m.value,
+                  child: _ModeLabel(
+                    emoji: m.emoji,
+                    label: m.label,
+                    color: m.value == _mode ? accent : AppTheme.textPrimary,
+                    weight: FontWeight.w800,
+                  ),
+                ),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _mode = v);
+            },
+            selectedItemBuilder: (_) => [
+              for (final m in _modes)
+                _ModeLabel(
+                  emoji: m.emoji,
+                  label: m.label,
+                  color: accent,
+                  weight: FontWeight.w900,
+                ),
+            ],
+          ),
+        ),
+      );
+}
+
+class _ModeLabel extends StatelessWidget {
+  final String emoji, label;
+  final Color color;
+  final FontWeight weight;
+  const _ModeLabel({
+    required this.emoji,
+    required this.label,
+    required this.color,
+    required this.weight,
+  });
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Text(emoji, style: const TextStyle(fontSize: 15)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              label.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                fontWeight: weight,
+                letterSpacing: 1.5,
+              ),
+            ),
+          ),
+        ],
+      );
+}
+
+class _PeriodChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final Color accent;
+  final VoidCallback onTap;
+  const _PeriodChip({
+    required this.label,
+    required this.selected,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color:
+                selected ? accent.withValues(alpha: 0.15) : AppTheme.surfaceAlt,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: selected ? accent.withValues(alpha: 0.6) : AppTheme.border,
+              width: selected ? 1.5 : 1,
+            ),
+          ),
+          child: Text(
+            label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: selected ? accent : AppTheme.textSecondary,
+              fontSize: 10,
+              fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
+              letterSpacing: 1,
+            ),
+          ),
+        ),
+      );
+}
+
+/// I primi tre su tre gradini: secondo a sinistra, primo al centro, terzo a
+/// destra.
+class _Podium extends StatelessWidget {
+  final List<LeaderboardEntry> top;
+  final LeaderboardMetric metric;
+  final void Function(PlayerModel) onTap;
+  const _Podium({required this.top, required this.metric, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (final place in const [1, 0, 2])
+              Expanded(
+                child: _PodiumSpot(
+                  entry: top[place],
+                  place: place,
+                  metric: metric,
+                  onTap: () => onTap(top[place].player),
+                ),
+              ),
+          ],
+        ),
+      );
+}
+
+class _PodiumSpot extends StatelessWidget {
+  final LeaderboardEntry entry;
+  final int place; // 0 = primo
+  final LeaderboardMetric metric;
+  final VoidCallback onTap;
+  const _PodiumSpot({
+    required this.entry,
+    required this.place,
+    required this.metric,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _podiumColors[place];
+    final player = entry.player;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(const ['🥇', '🥈', '🥉'][place],
+              style: TextStyle(fontSize: place == 0 ? 22 : 18)),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.all(2.5),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: color, width: 2),
+              boxShadow: [
+                BoxShadow(
+                  color: color.withValues(alpha: place == 0 ? 0.35 : 0.2),
+                  blurRadius: place == 0 ? 16 : 8,
+                ),
+              ],
+            ),
+            child: PlayerAvatar(
+              name: player.name,
+              icon: player.icon,
+              imagePath: player.imagePath,
+              radius: place == 0 ? 32 : 25,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              player.name.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: AppTheme.textPrimary,
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1,
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            _valueLabel(metric, entry),
+            style: TextStyle(
+              color: _valueColor(metric, entry),
+              fontSize: place == 0 ? 20 : 16,
+              fontWeight: FontWeight.w900,
+              height: 1.1,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            height: const [72.0, 52.0, 40.0][place],
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  color.withValues(alpha: 0.38),
+                  color.withValues(alpha: 0.08),
+                ],
+              ),
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(10)),
+              border: Border.all(color: color.withValues(alpha: 0.55)),
+            ),
+            child: Text(
+              '${place + 1}',
+              style: TextStyle(
+                color: color,
+                fontSize: 22,
+                fontWeight: FontWeight.w900,
+                height: 1,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LeaderboardRow extends StatelessWidget {
+  final LeaderboardEntry entry;
+  final LeaderboardMetric metric;
+
+  /// Valore del primo in classifica: la barra è proporzionale a questo.
+  final num topValue;
+  final VoidCallback onTap;
+  const _LeaderboardRow({
+    required this.entry,
+    required this.metric,
+    required this.topValue,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final player = entry.player;
+    final rank = entry.rank;
+    final value = entry.valueFor(metric);
+    final isEmpty = value == 0;
+    // Fuori classifica o senza valore: riga neutra, niente medaglia né barra.
+    final ranked = entry.qualified && !isEmpty;
+    final podiumColor =
+        ranked && rank != null && rank <= 3 ? _podiumColors[rank - 1] : null;
+    final isFirst = rank == 1;
+    final boxColor = _valueColor(metric, entry);
+    final isAvg = metric == LeaderboardMetric.avgVote;
+
+    final boxSub = switch (metric) {
+      LeaderboardMetric.avgVote => 'MEDIA',
+      LeaderboardMetric.mvp => '👑',
+      LeaderboardMetric.hustle => '🔥',
+      LeaderboardMetric.bestGoal => '⚽',
+      LeaderboardMetric.goals => '🥅',
+      LeaderboardMetric.matches => '📊',
+    };
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          gradient: podiumColor != null
+              ? LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    podiumColor.withValues(alpha: isFirst ? 0.18 : 0.10),
+                    podiumColor.withValues(alpha: 0.04),
+                  ],
+                )
+              : null,
+          color: podiumColor == null ? AppTheme.surface : null,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: podiumColor != null
+                ? podiumColor.withValues(alpha: isFirst ? 0.6 : 0.4)
+                : AppTheme.border,
+            width: podiumColor != null ? 1.5 : 1,
+          ),
+          boxShadow: podiumColor != null
+              ? [
+                  BoxShadow(
+                    color: podiumColor.withValues(alpha: isFirst ? 0.20 : 0.10),
+                    blurRadius: isFirst ? 20 : 10,
+                  )
+                ]
+              : null,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  // Rank
+                  SizedBox(
+                    width: 28,
+                    child: Text(
+                      podiumColor != null
+                          ? const ['🥇', '🥈', '🥉'][rank! - 1]
+                          : ranked
+                              ? '#$rank'
+                              : '—',
+                      style: TextStyle(
+                        color: podiumColor ?? AppTheme.textMuted,
+                        fontSize: podiumColor != null ? 20 : 11,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  PlayerAvatar(
+                      name: player.name,
+                      icon: player.icon,
+                      imagePath: player.imagePath,
+                      radius: 24),
+                  const SizedBox(width: 14),
+                  // Info
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          player.name.toUpperCase(),
+                          style: TextStyle(
+                            color: AppTheme.textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.5,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Row(
+                          children: [
+                            FifaBadge(player.role,
+                                color: switch (player.role) {
+                                  'P' => AppTheme.accentGold,
+                                  'D' => AppTheme.accentBlue,
+                                  'C' => AppTheme.accentGreen,
+                                  'A' => AppTheme.accentRed,
+                                  _ => AppTheme.textMuted,
+                                }),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                isAvg
+                                    ? '${entry.games} partite · ${entry.votes} voti'
+                                    : '${entry.games} partite',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: AppTheme.textSecondary,
+                                    fontSize: 11),
+                              ),
+                            ),
+                          ],
+                        ),
+                        // Badge premi secondari + gol (nel periodo scelto)
+                        if (entry.mvp > 0 ||
+                            entry.hustle > 0 ||
+                            entry.bestGoal > 0 ||
+                            entry.goals > 0) ...[
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 5,
+                            runSpacing: 4,
+                            children: [
+                              if (entry.mvp > 0)
+                                _AwardCounter(
+                                    emoji: '👑',
+                                    count: entry.mvp,
+                                    color: AppTheme.accentGold,
+                                    highlight: metric == LeaderboardMetric.mvp),
+                              if (entry.hustle > 0)
+                                _AwardCounter(
+                                    emoji: '🔥',
+                                    count: entry.hustle,
+                                    color: AppTheme.accentOrange,
+                                    highlight:
+                                        metric == LeaderboardMetric.hustle),
+                              if (entry.bestGoal > 0)
+                                _AwardCounter(
+                                    emoji: '⚽',
+                                    count: entry.bestGoal,
+                                    color: AppTheme.accentGreen,
+                                    highlight:
+                                        metric == LeaderboardMetric.bestGoal),
+                              if (entry.goals > 0)
+                                _AwardCounter(
+                                    emoji: '🥅',
+                                    count: entry.goals,
+                                    color: AppTheme.accentRed,
+                                    highlight:
+                                        metric == LeaderboardMetric.goals),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  // Box metrica principale
+                  Container(
+                    width: 58,
+                    height: 58,
+                    decoration: BoxDecoration(
+                      color: ranked
+                          ? boxColor.withValues(alpha: 0.1)
+                          : AppTheme.surfaceAlt,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: ranked
+                            ? boxColor.withValues(alpha: 0.45)
+                            : AppTheme.border,
+                        width: 1.5,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.all(3),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            isEmpty ? '—' : _valueLabel(metric, entry),
+                            style: TextStyle(
+                              color: ranked ? boxColor : AppTheme.textMuted,
+                              fontSize: isAvg ? 20 : 22,
+                              fontWeight: FontWeight.w900,
+                              height: 1,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isEmpty ? '' : boxSub,
+                            style: TextStyle(
+                              color: ranked
+                                  ? boxColor.withValues(alpha: 0.6)
+                                  : AppTheme.textMuted,
+                              fontSize: isAvg ? 9 : 14,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: isAvg ? 1.5 : 0,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              // Barra proporzionale al valore del primo in classifica
+              if (ranked && topValue > 0) ...[
+                const SizedBox(height: 10),
+                Container(
+                  height: 3,
+                  decoration: BoxDecoration(
+                    color: AppTheme.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                  child: AnimatedFractionallySizedBox(
+                    duration: const Duration(milliseconds: 300),
+                    alignment: Alignment.centerLeft,
+                    widthFactor: (value / topValue).clamp(0.0, 1.0),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: boxColor,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
