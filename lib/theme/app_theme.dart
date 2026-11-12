@@ -218,7 +218,14 @@ class FifaSectionHeader extends StatelessWidget {
               height: 18,
               color: accent,
               margin: const EdgeInsets.only(right: 10)),
-          FifaLabel(title, color: accent, fontSize: 11),
+          // un titolo lungo si rimpicciolisce invece di uscire dal bordo
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: FifaLabel(title, color: accent, fontSize: 11),
+            ),
+          ),
         ],
       ),
     );
