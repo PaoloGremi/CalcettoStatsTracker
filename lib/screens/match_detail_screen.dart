@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -9,43 +10,102 @@ import '../core/util/player_lookup.dart';
 import '../models/match_model.dart';
 import '../services/data_service.dart';
 import '../services/match_chronicle.dart';
+import '../services/match_history.dart';
+import '../widgets/match_ui.dart';
+import 'player_stats_screen.dart';
+import 'settings_screen.dart';
+import 'vote_screen.dart';
 import '../widgets/player_avatar.dart';
 import '../theme/app_theme.dart';
 import 'package:gal/gal.dart';
 
-class MatchDetailScreen extends StatelessWidget {
+class MatchDetailScreen extends StatefulWidget {
   final MatchModel match;
   const MatchDetailScreen({required this.match, super.key});
 
-  Color _voteColor(double v) {
-    if (v >= 8) return AppTheme.accentGreen;
-    if (v >= 6.5) return AppTheme.accentGold;
-    if (v >= 5) return AppTheme.accentOrange;
-    return AppTheme.accentRed;
+  @override
+  State<MatchDetailScreen> createState() => _MatchDetailScreenState();
+}
+
+class _MatchDetailScreenState extends State<MatchDetailScreen> {
+  String? _mainPlayerId;
+
+  @override
+  void initState() {
+    super.initState();
+    AppSettings.load().then((s) {
+      if (mounted) setState(() => _mainPlayerId = s.mainPlayerId);
+    });
   }
 
-  Color _resultAccent() {
-    if (match.scoreA > match.scoreB) return AppTheme.accentGreen;
-    if (match.scoreB > match.scoreA) return AppTheme.accentRed;
-    return AppTheme.accentGold;
+  void _openVotes(MatchModel match) => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => VoteScreen(match: match)),
+      );
+
+  Future<void> _delete(MatchModel match) async {
+    final deleted = await confirmDeleteMatch(context, match);
+    if (deleted && mounted) Navigator.pop(context);
   }
 
-  String _resultLabel() {
-    if (match.scoreA > match.scoreB) return 'Vittoria Bianchi';
-    if (match.scoreB > match.scoreA) return 'Vittoria Colorati';
-    return 'Pareggio';
+  /// Giocatori ordinati per voto decrescente; chi non ha voto resta in
+  /// fondo, a parità vale l'ordine di inserimento.
+  List<String> _byVote(List<String> ids, MatchModel match) {
+    final order = {for (var i = 0; i < ids.length; i++) ids[i]: i};
+    return [...ids]..sort((a, b) {
+        final diff = (match.votes[b] ?? 0).compareTo(match.votes[a] ?? 0);
+        return diff != 0 ? diff : order[a]!.compareTo(order[b]!);
+      });
   }
 
-  String _resolveName(String playerId) => resolvePlayerName(playerId);
+  /// Media dei voti della squadra; `null` se nessuno è stato votato.
+  double? _teamAverage(List<String> ids, MatchModel match) {
+    final votes = [
+      for (final id in ids)
+        if ((match.votes[id] ?? 0) > 0) match.votes[id]!,
+    ];
+    if (votes.isEmpty) return null;
+    return votes.reduce((a, b) => a + b) / votes.length;
+  }
+
+  /// Marcatori di una squadra ("Paolo ×2"), dal più prolifico.
+  List<String> _scorers(List<String> ids, MatchModel match) {
+    final scorers = [
+      for (final id in ids)
+        if ((match.goals[id] ?? 0) > 0) (id: id, goals: match.goals[id]!),
+    ];
+    final order = {for (var i = 0; i < ids.length; i++) ids[i]: i};
+    scorers.sort((a, b) {
+      final diff = b.goals.compareTo(a.goals);
+      return diff != 0 ? diff : order[a.id]!.compareTo(order[b.id]!);
+    });
+    return [
+      for (final s in scorers)
+        s.goals > 1
+            ? '${resolvePlayerName(s.id)} ×${s.goals}'
+            : resolvePlayerName(s.id),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
-    final accent = _resultAccent();
-    final date =
-        DateFormat('EEEE dd MMMM yyyy · HH:mm', 'it_IT').format(match.date);
-    final mvpName = _resolveName(match.mvp);
-    final hustleName = _resolveName(match.hustlePlayer);
-    final bestGoalName = _resolveName(match.bestGoalPlayer);
+    final data = Provider.of<DataService>(context);
+    // Modifiche e voti salvano una nuova istanza della partita: rileggo
+    // quella corrente invece di mostrare quella ricevuta all'apertura.
+    final match = data.getMatchById(widget.match.id) ?? widget.match;
+
+    final mainId = _mainPlayerId;
+    final mine = mainId != null && data.getPlayerById(mainId) != null
+        ? outcomeFor(match, mainId)
+        : null;
+    final accent = matchAccent(match, mine);
+    final mvpName = resolvePlayerName(match.mvp);
+    final hustleName = resolvePlayerName(match.hustlePlayer);
+    final bestGoalName = resolvePlayerName(match.bestGoalPlayer);
+    final scorersA = _scorers(match.teamA, match);
+    final scorersB = _scorers(match.teamB, match);
+    final field = data.getFieldById(match.fieldLocation);
+    final fieldImage = field?.imagePath;
 
     return Scaffold(
       backgroundColor: AppTheme.bg,
@@ -56,7 +116,7 @@ class MatchDetailScreen extends StatelessWidget {
           IconButton(
             tooltip: 'Prima Pagina',
             icon: Icon(Icons.newspaper_rounded, color: AppTheme.accentGold),
-            onPressed: () => _showGenerationMenu(context),
+            onPressed: () => _showGenerationMenu(context, match),
           ),
         ],
         bottom: PreferredSize(
@@ -70,72 +130,160 @@ class MatchDetailScreen extends StatelessWidget {
           // ── Scoreboard ────────────────────────────────────────
           Container(
             decoration: BoxDecoration(
-              color: AppTheme.surface,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: accent.withValues(alpha: 0.3)),
               boxShadow: [
                 BoxShadow(color: accent.withValues(alpha: 0.12), blurRadius: 20)
               ],
             ),
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              children: [
-                FifaLabel(date, color: AppTheme.textSecondary),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+            foregroundDecoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: accent.withValues(alpha: 0.3)),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: ColoredBox(
+                color: AppTheme.surface,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _ScoreBox(
-                        match.scoreA, accent, match.scoreA > match.scoreB),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Text(':',
-                          style: TextStyle(
-                              color: accent.withValues(alpha: 0.4),
-                              fontSize: 36,
-                              fontWeight: FontWeight.w200)),
+                    _FieldBanner(
+                      imagePath:
+                          fieldImage != null && File(fieldImage).existsSync()
+                              ? fieldImage
+                              : null,
+                      fieldName: matchLocationLabel(context, match),
+                      date: DateFormat('EEEE dd MMMM yyyy · HH:mm', 'it_IT')
+                          .format(match.date),
                     ),
-                    _ScoreBox(
-                        match.scoreB, accent, match.scoreB > match.scoreA),
+                    Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              _TeamScore('Bianchi', match.scoreA, accent,
+                                  match.scoreA > match.scoreB),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                                child: Text(':',
+                                    style: TextStyle(
+                                        color: accent.withValues(alpha: 0.4),
+                                        fontSize: 36,
+                                        fontWeight: FontWeight.w200,
+                                        height: 1)),
+                              ),
+                              _TeamScore('Colorati', match.scoreB, accent,
+                                  match.scoreB > match.scoreA),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          FifaBadge(matchResultLabel(match, mine),
+                              color: accent),
+
+                          // Marcatori: una riga per squadra, accostata al
+                          // pallone centrale
+                          if (scorersA.isNotEmpty || scorersB.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                    child: _ScorerLine(scorersA,
+                                        align: TextAlign.end)),
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 8),
+                                  child:
+                                      Text('⚽', style: TextStyle(fontSize: 11)),
+                                ),
+                                Expanded(
+                                    child: _ScorerLine(scorersB,
+                                        align: TextAlign.start)),
+                              ],
+                            ),
+                          ],
+
+                          // Premi
+                          if (mvpName.isNotEmpty ||
+                              hustleName.isNotEmpty ||
+                              bestGoalName.isNotEmpty) ...[
+                            const SizedBox(height: 14),
+                            Container(height: 1, color: AppTheme.border),
+                            const SizedBox(height: 14),
+                            Wrap(
+                              alignment: WrapAlignment.spaceEvenly,
+                              spacing: 16,
+                              runSpacing: 10,
+                              children: [
+                                if (mvpName.isNotEmpty)
+                                  _AwardChip('👑', 'MVP', mvpName,
+                                      AppTheme.accentGold),
+                                if (hustleName.isNotEmpty)
+                                  _AwardChip('🔥', 'COMBATTIVO', hustleName,
+                                      AppTheme.accentOrange),
+                                if (bestGoalName.isNotEmpty)
+                                  _AwardChip('⚽', 'BEST GOAL', bestGoalName,
+                                      AppTheme.accentGreen),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    // Azioni, come nella card dello storico
+                    Container(
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceAlt,
+                        border: Border(
+                          top: BorderSide(
+                              color: accent.withValues(alpha: 0.18), width: 1),
+                        ),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          MatchActionButton(
+                            icon: Icons.edit_rounded,
+                            color: AppTheme.accentGold,
+                            tooltip: 'Modifica',
+                            onTap: () => openEditMatch(context, match),
+                          ),
+                          const SizedBox(width: 8),
+                          MatchActionButton(
+                            icon: Icons.delete_outline_rounded,
+                            color: AppTheme.accentRed,
+                            tooltip: 'Elimina',
+                            onTap: () => _delete(match),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                FifaBadge(_resultLabel(), color: accent),
-
-                // Premi
-                if (mvpName.isNotEmpty ||
-                    hustleName.isNotEmpty ||
-                    bestGoalName.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Container(height: 1, color: AppTheme.border),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      if (mvpName.isNotEmpty)
-                        _AwardChip('👑', 'MVP', mvpName, AppTheme.accentGold),
-                      if (hustleName.isNotEmpty)
-                        _AwardChip('🔥', 'COMBATTIVO', hustleName,
-                            AppTheme.accentOrange),
-                      if (bestGoalName.isNotEmpty)
-                        _AwardChip('⚽', 'BEST GOAL', bestGoalName,
-                            AppTheme.accentGreen),
-                    ],
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
 
+          // ── Avviso voti mancanti ──────────────────────────────
+          if (MatchHistory.votesMissing(match)) ...[
+            const SizedBox(height: 12),
+            _MissingVotesBanner(onVote: () => _openVotes(match)),
+          ],
+
           // ── Team A ────────────────────────────────────────────
-          FifaSectionHeader('Squadra Bianca', accent: AppTheme.accentBlue),
-          ...match.teamA.map((id) => _PlayerDetailTile(
-              playerId: id, match: match, voteColor: _voteColor)),
+          _TeamHeader('Squadra Bianca', AppTheme.accentBlue,
+              _teamAverage(match.teamA, match)),
+          ..._byVote(match.teamA, match)
+              .map((id) => _PlayerDetailTile(playerId: id, match: match)),
 
           // ── Team B ────────────────────────────────────────────
-          FifaSectionHeader('Squadra Colorata', accent: AppTheme.accentOrange),
-          ...match.teamB.map((id) => _PlayerDetailTile(
-              playerId: id, match: match, voteColor: _voteColor)),
+          _TeamHeader('Squadra Colorata', AppTheme.accentOrange,
+              _teamAverage(match.teamB, match)),
+          ..._byVote(match.teamB, match)
+              .map((id) => _PlayerDetailTile(playerId: id, match: match)),
 
           const SizedBox(height: 20),
         ],
@@ -143,7 +291,7 @@ class MatchDetailScreen extends StatelessWidget {
     );
   }
 
-  void _showGenerationMenu(BuildContext pageContext) {
+  void _showGenerationMenu(BuildContext pageContext, MatchModel match) {
     showModalBottomSheet(
       context: pageContext,
       backgroundColor: AppTheme.surface,
@@ -290,34 +438,168 @@ class MatchDetailScreen extends StatelessWidget {
   }
 }
 
-class _ScoreBox extends StatelessWidget {
+Color _voteColor(double v) {
+  if (v >= 8) return AppTheme.accentGreen;
+  if (v >= 6.5) return AppTheme.accentGold;
+  if (v >= 5) return AppTheme.accentOrange;
+  return AppTheme.accentRed;
+}
+
+Color _roleColor(String role) => switch (role) {
+      'P' => AppTheme.accentGold,
+      'D' => AppTheme.accentBlue,
+      'C' => AppTheme.accentGreen,
+      'A' => AppTheme.accentRed,
+      _ => AppTheme.textMuted,
+    };
+
+/// Foto del campo con nome e data in sovrimpressione.
+class _FieldBanner extends StatelessWidget {
+  final String? imagePath;
+  final String fieldName;
+  final String date;
+  const _FieldBanner(
+      {required this.imagePath, required this.fieldName, required this.date});
+
+  @override
+  Widget build(BuildContext context) => Stack(
+        children: [
+          Positioned.fill(
+            child: imagePath != null
+                ? Image.file(File(imagePath!), fit: BoxFit.cover)
+                : Image.asset('assets/images/sfondoPalloneGenerico.png',
+                    fit: BoxFit.cover),
+          ),
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.3),
+                    Colors.black.withValues(alpha: 0.82),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // Il testo dà l'altezza al banner, così segue il testo ingrandito.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 36, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.sports_soccer,
+                        color: Colors.white, size: 16),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        fieldName.toUpperCase(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 14,
+                          letterSpacing: 2,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  date.toUpperCase(),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.8),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+}
+
+/// Nome della squadra sopra il suo punteggio.
+class _TeamScore extends StatelessWidget {
+  final String team;
   final int score;
   final Color accent;
   final bool isWinner;
-  const _ScoreBox(this.score, this.accent, this.isWinner);
+  const _TeamScore(this.team, this.score, this.accent, this.isWinner);
 
   @override
-  Widget build(BuildContext context) => Container(
-        width: 70,
-        height: 70,
-        decoration: BoxDecoration(
-          color:
-              isWinner ? accent.withValues(alpha: 0.12) : AppTheme.surfaceAlt,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isWinner ? accent.withValues(alpha: 0.55) : AppTheme.border,
-            width: isWinner ? 2 : 1,
-          ),
+  Widget build(BuildContext context) => SizedBox(
+        width: 78,
+        child: Column(
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: FifaLabel(team,
+                  color: isWinner ? accent : AppTheme.textSecondary,
+                  fontSize: 9),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              width: 70,
+              height: 70,
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: isWinner
+                    ? accent.withValues(alpha: 0.12)
+                    : AppTheme.surfaceAlt,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isWinner
+                      ? accent.withValues(alpha: 0.55)
+                      : AppTheme.border,
+                  width: isWinner ? 2 : 1,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '$score',
+                  style: TextStyle(
+                    color: isWinner ? accent : AppTheme.textMuted,
+                    fontSize: 40,
+                    fontWeight: FontWeight.w900,
+                    height: 1,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
-        alignment: Alignment.center,
-        child: Text(
-          '$score',
-          style: TextStyle(
-            color: isWinner ? accent : AppTheme.textMuted,
-            fontSize: 40,
-            fontWeight: FontWeight.w900,
-            height: 1,
-          ),
+      );
+}
+
+/// Marcatori di una squadra su una riga sola ("Aldo ×2 · Paolo"); va a
+/// capo al massimo una volta, poi si tronca.
+class _ScorerLine extends StatelessWidget {
+  final List<String> scorers;
+  final TextAlign align;
+  const _ScorerLine(this.scorers, {required this.align});
+
+  @override
+  Widget build(BuildContext context) => Text(
+        scorers.join(' · '),
+        textAlign: align,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: AppTheme.textSecondary,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+          height: 1.3,
         ),
       );
 }
@@ -328,24 +610,110 @@ class _AwardChip extends StatelessWidget {
   const _AwardChip(this.emoji, this.label, this.name, this.color);
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 120),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(emoji, style: const TextStyle(fontSize: 22)),
+            const SizedBox(height: 4),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: FifaLabel(label,
+                  color: color.withValues(alpha: 0.6), fontSize: 9),
+            ),
+            Text(name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: color, fontSize: 13, fontWeight: FontWeight.w800)),
+          ],
+        ),
+      );
+}
+
+class _MissingVotesBanner extends StatelessWidget {
+  final VoidCallback onVote;
+  const _MissingVotesBanner({required this.onVote});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = AppTheme.accentOrange;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Row(
         children: [
-          Text(emoji, style: const TextStyle(fontSize: 22)),
-          const SizedBox(height: 4),
-          FifaLabel(label, color: color.withValues(alpha: 0.6), fontSize: 9),
-          Text(name,
-              style: TextStyle(
-                  color: color, fontSize: 13, fontWeight: FontWeight.w800)),
+          Icon(Icons.rate_review_outlined, color: color, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('Mancano dei voti per questa partita',
+                style: TextStyle(
+                    color: AppTheme.textPrimary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600)),
+          ),
+          TextButton(
+            onPressed: onVote,
+            child: FifaLabel('Vota', color: color, fontSize: 10),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+/// Intestazione di una squadra, con la media dei voti a destra.
+class _TeamHeader extends StatelessWidget {
+  final String title;
+  final Color accent;
+  final double? average;
+  const _TeamHeader(this.title, this.accent, this.average);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Row(
+          children: [
+            Container(
+                width: 3,
+                height: 18,
+                color: accent,
+                margin: const EdgeInsets.only(right: 10)),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: FifaLabel(title, color: accent, fontSize: 11),
+              ),
+            ),
+            if (average != null) ...[
+              const SizedBox(width: 10),
+              Text('MEDIA ',
+                  style: TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.5)),
+              Text(average!.toStringAsFixed(1),
+                  style: TextStyle(
+                      color: _voteColor(average!),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900)),
+            ],
+          ],
+        ),
       );
 }
 
 class _PlayerDetailTile extends StatelessWidget {
   final String playerId;
   final MatchModel match;
-  final Color Function(double) voteColor;
-  const _PlayerDetailTile(
-      {required this.playerId, required this.match, required this.voteColor});
+  const _PlayerDetailTile({required this.playerId, required this.match});
 
   @override
   Widget build(BuildContext context) {
@@ -355,116 +723,147 @@ class _PlayerDetailTile extends StatelessWidget {
     final role = player?.role ?? '';
     final voto = match.votes[playerId] ?? 0.0;
     final commento = match.comments[playerId] ?? '';
-    final goals = match.goals[playerId] ?? 0; // ✅
-    final accent = voteColor(voto);
+    final goals = match.goals[playerId] ?? 0;
+    final accent = _voteColor(voto);
     final isMvp = match.mvp == playerId;
     final isHustle = match.hustlePlayer == playerId;
     final isBestGoal = match.bestGoalPlayer == playerId;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isMvp
-              ? AppTheme.accentGold.withValues(alpha: 0.4)
-              : isHustle
-                  ? AppTheme.accentOrange.withValues(alpha: 0.4)
-                  : isBestGoal
-                      ? AppTheme.accentGreen.withValues(alpha: 0.4)
-                      : AppTheme.border,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: isMvp
+                ? AppTheme.accentGold.withValues(alpha: 0.4)
+                : isHustle
+                    ? AppTheme.accentOrange.withValues(alpha: 0.4)
+                    : isBestGoal
+                        ? AppTheme.accentGreen.withValues(alpha: 0.4)
+                        : AppTheme.border,
+          ),
         ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: [
-            if (player != null)
-              PlayerAvatar(
-                  name: player.name,
-                  icon: player.icon,
-                  imagePath: player.imagePath,
-                  radius: 22)
-            else
-              const CircleAvatar(radius: 22, child: Icon(Icons.person)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(name.toUpperCase(),
-                          style: TextStyle(
-                              color: AppTheme.textPrimary,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.2)),
-                      const SizedBox(width: 6),
-                      FifaBadge(role, color: AppTheme.accentBlue),
-                      if (isMvp) ...[
-                        const SizedBox(width: 4),
-                        const Text('👑', style: TextStyle(fontSize: 14)),
-                      ],
-                      if (isHustle) ...[
-                        const SizedBox(width: 4),
-                        const Text('🔥', style: TextStyle(fontSize: 14)),
-                      ],
-                      if (isBestGoal) ...[
-                        const SizedBox(width: 4),
-                        const Text('⚽', style: TextStyle(fontSize: 14)),
-                      ],
-                    ],
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          // Tocco: scheda statistiche del giocatore
+          onTap: player == null
+              ? null
+              : () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => PlayerStatsScreen(player: player)),
                   ),
-                  // ✅ Gol segnati in questa partita
-                  if (goals > 0) ...[
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        const Text('🥅', style: TextStyle(fontSize: 12)),
-                        const SizedBox(width: 4),
-                        Text(
-                          goals == 1 ? '1 gol' : '$goals gol',
-                          style: TextStyle(
-                            color: AppTheme.accentGreen,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    if (player != null)
+                      PlayerAvatar(
+                          name: player.name,
+                          icon: player.icon,
+                          imagePath: player.imagePath,
+                          radius: 22)
+                    else
+                      const CircleAvatar(radius: 22, child: Icon(Icons.person)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(name.toUpperCase(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        color: AppTheme.textPrimary,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 1.2)),
+                              ),
+                              if (role.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                FifaBadge(role, color: _roleColor(role)),
+                              ],
+                              if (isMvp) ...[
+                                const SizedBox(width: 4),
+                                const Text('👑',
+                                    style: TextStyle(fontSize: 14)),
+                              ],
+                              if (isHustle) ...[
+                                const SizedBox(width: 4),
+                                const Text('🔥',
+                                    style: TextStyle(fontSize: 14)),
+                              ],
+                              if (isBestGoal) ...[
+                                const SizedBox(width: 4),
+                                const Text('⚽', style: TextStyle(fontSize: 14)),
+                              ],
+                            ],
                           ),
-                        ),
-                      ],
+                          if (goals > 0) ...[
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                const Text('🥅',
+                                    style: TextStyle(fontSize: 12)),
+                                const SizedBox(width: 4),
+                                Text(
+                                  goals == 1 ? '1 gol' : '$goals gol',
+                                  style: TextStyle(
+                                    color: AppTheme.accentGreen,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    // Voto (trattino se non ancora votato)
+                    Container(
+                      width: 50,
+                      height: 50,
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: voto > 0
+                            ? accent.withValues(alpha: 0.1)
+                            : AppTheme.surfaceAlt,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: voto > 0
+                                ? accent.withValues(alpha: 0.4)
+                                : AppTheme.border,
+                            width: 1.5),
+                      ),
+                      alignment: Alignment.center,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(voto > 0 ? voto.toStringAsFixed(1) : '—',
+                            style: TextStyle(
+                                color: voto > 0 ? accent : AppTheme.textMuted,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w900)),
+                      ),
                     ),
                   ],
-                  if (commento.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text('"$commento"',
-                        style: TextStyle(
-                            color: AppTheme.textSecondary,
-                            fontSize: 11,
-                            fontStyle: FontStyle.italic)),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            if (voto > 0)
-              Container(
-                width: 50,
-                height: 50,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                      color: accent.withValues(alpha: 0.4), width: 1.5),
                 ),
-                alignment: Alignment.center,
-                child: Text(voto.toStringAsFixed(1),
-                    style: TextStyle(
-                        color: accent,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900)),
-              ),
-          ],
+                if (commento.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _CommentQuote(commento,
+                      color: voto > 0 ? accent : AppTheme.textMuted),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -789,8 +1188,8 @@ class _AiErrorBanner extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
       decoration: BoxDecoration(
         color: const Color(0xFFD40000).withValues(alpha: 0.08),
-        border: Border.all(
-            color: const Color(0xFFD40000).withValues(alpha: 0.4)),
+        border:
+            Border.all(color: const Color(0xFFD40000).withValues(alpha: 0.4)),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Row(
@@ -811,8 +1210,8 @@ class _AiErrorBanner extends StatelessWidget {
           ),
           TextButton(
             onPressed: onRetry,
-            style: TextButton.styleFrom(
-                foregroundColor: const Color(0xFFD40000)),
+            style:
+                TextButton.styleFrom(foregroundColor: const Color(0xFFD40000)),
             child: const Text(
               'RIPROVA',
               style: TextStyle(fontWeight: FontWeight.w900, fontSize: 11),
@@ -1817,4 +2216,48 @@ Looks like an official post-match graphic published by UEFA, Champions League, E
       if (mounted) setState(() => _saving = false);
     }
   }
+}
+
+/// Commento su un giocatore: riquadro a tutta larghezza con banda colorata e
+/// virgolette, per staccarlo dal resto della riga.
+class _CommentQuote extends StatelessWidget {
+  final String text;
+  final Color color;
+  const _CommentQuote(this.text, {required this.color});
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Stack(
+          children: [
+            Positioned.fill(child: ColoredBox(color: AppTheme.surfaceAlt)),
+            Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: 3,
+                child: ColoredBox(color: color)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.format_quote_rounded, color: color, size: 16),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      text,
+                      style: TextStyle(
+                        color: AppTheme.textPrimary,
+                        fontSize: 13,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
 }
