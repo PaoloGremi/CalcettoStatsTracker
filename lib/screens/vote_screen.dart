@@ -17,18 +17,28 @@ class _VoteScreenState extends State<VoteScreen> {
   late final Map<String, TextEditingController> _commentControllers;
   late final Map<String, TextEditingController> _goalControllers;
 
+  // Copie di lavoro: la partita ricevuta è la stessa istanza tenuta dal box
+  // Hive, quindi modificarla in place la cambierebbe anche senza salvare e
+  // impedirebbe a `updateMatch` di vedere i valori precedenti.
+  late final Map<String, double> _votes;
+  late final Map<String, int> _goals;
+  late final Map<String, String> _comments;
+
   @override
   void initState() {
     super.initState();
+    _votes = Map.of(widget.match.votes);
+    _goals = Map.of(widget.match.goals);
+    _comments = Map.of(widget.match.comments);
     final allPlayers = [...widget.match.teamA, ...widget.match.teamB];
     _commentControllers = {};
     _goalControllers = {};
     for (final id in allPlayers) {
-      if (!widget.match.votes.containsKey(id)) widget.match.votes[id] = 5.0;
-      if (!widget.match.goals.containsKey(id)) widget.match.goals[id] = 0;
+      if (!_votes.containsKey(id)) _votes[id] = 5.0;
+      if (!_goals.containsKey(id)) _goals[id] = 0;
       _commentControllers[id] =
-          TextEditingController(text: widget.match.comments[id] ?? '');
-      final savedGoals = widget.match.goals[id] ?? 0;
+          TextEditingController(text: _comments[id] ?? '');
+      final savedGoals = _goals[id] ?? 0;
       _goalControllers[id] = TextEditingController(
         text: savedGoals > 0 ? '$savedGoals' : '',
       );
@@ -50,8 +60,7 @@ class _VoteScreenState extends State<VoteScreen> {
   int get _matchTotalGoals => widget.match.scoreA + widget.match.scoreB;
 
   // ✅ Gol gia' assegnati ai giocatori
-  int get _assignedGoals =>
-      widget.match.goals.values.fold(0, (sum, g) => sum + g);
+  int get _assignedGoals => _goals.values.fold(0, (sum, g) => sum + g);
 
   // ✅ Gol ancora disponibili
   int get _remainingGoals => (_matchTotalGoals - _assignedGoals).clamp(0, 99);
@@ -64,7 +73,7 @@ class _VoteScreenState extends State<VoteScreen> {
   }
 
   Widget _buildGoalCounter(String id) {
-    final goals = widget.match.goals[id] ?? 0;
+    final goals = _goals[id] ?? 0;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -74,7 +83,7 @@ class _VoteScreenState extends State<VoteScreen> {
           onTap: () {
             if (goals > 0) {
               setState(() {
-                widget.match.goals[id] = goals - 1;
+                _goals[id] = goals - 1;
                 final newVal = goals - 1;
                 _goalControllers[id]!.text = newVal > 0 ? '$newVal' : '';
               });
@@ -122,10 +131,9 @@ class _VoteScreenState extends State<VoteScreen> {
             onChanged: (text) {
               final val = int.tryParse(text) ?? 0;
               // ✅ non superare il totale gol della partita
-              final currentOther =
-                  _assignedGoals - (widget.match.goals[id] ?? 0);
+              final currentOther = _assignedGoals - (_goals[id] ?? 0);
               final maxAllowed = _matchTotalGoals - currentOther;
-              setState(() => widget.match.goals[id] = val.clamp(0, maxAllowed));
+              setState(() => _goals[id] = val.clamp(0, maxAllowed));
               // correggi il testo se il valore e' stato clampato
               final clamped = val.clamp(0, maxAllowed);
               if (clamped != val) {
@@ -143,7 +151,7 @@ class _VoteScreenState extends State<VoteScreen> {
             if (_remainingGoals <= 0) return;
             setState(() {
               final newVal = goals + 1;
-              widget.match.goals[id] = newVal;
+              _goals[id] = newVal;
               _goalControllers[id]!.text = '$newVal';
             });
           },
@@ -182,7 +190,7 @@ class _VoteScreenState extends State<VoteScreen> {
         ...playerIds.map((id) {
           final player = data.getPlayerById(id);
           final name = player?.name ?? 'Sconosciuto';
-          final voto = widget.match.votes[id]?.toDouble() ?? 5.0;
+          final voto = _votes[id]?.toDouble() ?? 5.0;
           final accent = _voteColor(voto);
 
           return Container(
@@ -265,8 +273,7 @@ class _VoteScreenState extends State<VoteScreen> {
                       max: 10,
                       divisions: 18,
                       label: voto.toStringAsFixed(1),
-                      onChanged: (val) =>
-                          setState(() => widget.match.votes[id] = val),
+                      onChanged: (val) => setState(() => _votes[id] = val),
                     ),
                   ),
                   Padding(
@@ -284,7 +291,7 @@ class _VoteScreenState extends State<VoteScreen> {
                   const SizedBox(height: 10),
                   TextField(
                     controller: _commentControllers[id],
-                    onChanged: (text) => widget.match.comments[id] = text,
+                    onChanged: (text) => _comments[id] = text,
                     maxLines: 2,
                     style: TextStyle(color: AppTheme.textPrimary, fontSize: 13),
                     decoration: InputDecoration(
@@ -417,7 +424,22 @@ class _VoteScreenState extends State<VoteScreen> {
             // ✅ updateMatch aggiorna anche totalGoals sui giocatori
             final dataService =
                 Provider.of<DataService>(context, listen: false);
-            await dataService.updateMatch(widget.match);
+            final m = widget.match;
+            await dataService.updateMatch(MatchModel(
+              id: m.id,
+              date: m.date,
+              teamA: m.teamA,
+              teamB: m.teamB,
+              scoreA: m.scoreA,
+              scoreB: m.scoreB,
+              votes: _votes,
+              comments: _comments,
+              fieldLocation: m.fieldLocation,
+              mvp: m.mvp,
+              hustlePlayer: m.hustlePlayer,
+              bestGoalPlayer: m.bestGoalPlayer,
+              goals: _goals,
+            ));
             if (!mounted) return;
             // ignore: use_build_context_synchronously
             Navigator.pop(context);

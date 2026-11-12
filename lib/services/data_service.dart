@@ -45,6 +45,10 @@ class DataService extends ChangeNotifier {
       match.teamB.remove(id);
       match.votes.remove(id);
       match.goals.remove(id); // ✅ rimuovi anche i gol
+      match.comments.remove(id);
+      if (match.mvp == id) match.mvp = '';
+      if (match.hustlePlayer == id) match.hustlePlayer = '';
+      if (match.bestGoalPlayer == id) match.bestGoalPlayer = '';
       await match.save();
     }
     notifyListeners();
@@ -57,6 +61,8 @@ class DataService extends ChangeNotifier {
     list.sort((a, b) => b.date.compareTo(a.date));
     return list;
   }
+
+  MatchModel? getMatchById(String id) => HiveBoxes.matchesBox.get(id);
 
   Future<MatchModel> addMatch(MatchModel match) async {
     await HiveBoxes.matchesBox.put(match.id, match);

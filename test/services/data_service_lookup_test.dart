@@ -74,4 +74,61 @@ void main() {
 
     expect(dataService.matchCount, 1);
   });
+
+  test('deletePlayer removes every reference to the player from matches',
+      () async {
+    for (final id in ['p1', 'p2']) {
+      await HiveBoxes.playersBox
+          .put(id, PlayerModel(id: id, name: id, role: 'A', icon: 'star'));
+    }
+    await dataService.addMatch(MatchModel(
+      id: 'm1',
+      date: DateTime(2025, 1, 1),
+      teamA: ['p1'],
+      teamB: ['p2'],
+      votes: {'p1': 7.0, 'p2': 6.0},
+      comments: {'p1': 'bravo', 'p2': 'ok'},
+      goals: {'p1': 2, 'p2': 1},
+      fieldLocation: '',
+      mvp: 'p1',
+      hustlePlayer: 'p1',
+      bestGoalPlayer: 'p1',
+    ));
+
+    await dataService.deletePlayer('p1');
+
+    final match = HiveBoxes.matchesBox.get('m1')!;
+    expect(match.teamA, isEmpty);
+    expect(match.votes.keys, ['p2']);
+    expect(match.goals.keys, ['p2']);
+    expect(match.comments.keys, ['p2']);
+    expect(match.mvp, '');
+    expect(match.hustlePlayer, '');
+    expect(match.bestGoalPlayer, '');
+  });
+
+  test('deletePlayer keeps awards assigned to other players', () async {
+    for (final id in ['p1', 'p2']) {
+      await HiveBoxes.playersBox
+          .put(id, PlayerModel(id: id, name: id, role: 'A', icon: 'star'));
+    }
+    await dataService.addMatch(MatchModel(
+      id: 'm1',
+      date: DateTime(2025, 1, 1),
+      teamA: ['p1'],
+      teamB: ['p2'],
+      fieldLocation: '',
+      mvp: 'p2',
+      hustlePlayer: 'p2',
+      bestGoalPlayer: 'p2',
+    ));
+
+    await dataService.deletePlayer('p1');
+
+    final match = HiveBoxes.matchesBox.get('m1')!;
+    expect(match.mvp, 'p2');
+    expect(match.hustlePlayer, 'p2');
+    expect(match.bestGoalPlayer, 'p2');
+    expect(HiveBoxes.playersBox.get('p2')!.mvpCount, 1);
+  });
 }
