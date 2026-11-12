@@ -76,8 +76,7 @@ void main() {
     expect(find.text('LUIGI'), findsOneWidget);
     expect(find.text('A'), findsOneWidget);
     expect(find.text('D'), findsOneWidget);
-    expect(find.byIcon(Icons.edit_rounded), findsNWidgets(2));
-    expect(find.byIcon(Icons.delete_outline_rounded), findsNWidgets(2));
+    expect(find.byIcon(Icons.more_vert_rounded), findsNWidgets(2));
   });
 
   testWidgets('typing in the search bar filters the roster', (tester) async {
@@ -151,5 +150,134 @@ void main() {
         )).captured;
     expect(captured[0], 'Nuovo Giocatore Test');
     expect(captured[2], 'A');
+  });
+
+  group('roster layout', () {
+    const roster = [
+      Player(id: 'p1', name: 'Mario', role: 'A', icon: 'star', mvpCount: 3),
+      Player(id: 'p2', name: 'Luigi', role: 'D', icon: 'person'),
+      Player(id: 'p3', name: 'Carlo', role: 'D', icon: 'person'),
+      Player(id: 'p4', name: 'Gigi', role: 'P', icon: 'person'),
+    ];
+
+    setUp(() async {
+      when(() => getAllPlayers())
+          .thenAnswer((_) async => Result.success(roster));
+      await controller.load();
+    });
+
+    // Schermo da telefono: tre figurine per riga e tutti i reparti visibili.
+    Future<void> pumpRoster(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(wrap(const PlayersView()));
+    }
+
+    testWidgets('groups players by role, goalkeepers first', (tester) async {
+      await pumpRoster(tester);
+
+      expect(find.text('PORTIERI'), findsOneWidget);
+      expect(find.text('DIFENSORI'), findsOneWidget);
+      expect(find.text('ATTACCANTI'), findsOneWidget);
+      expect(find.text('CENTROCAMPISTI'), findsNothing);
+      double y(String text) => tester.getCenter(find.text(text)).dy;
+      expect(y('PORTIERI') < y('GIGI'), isTrue);
+      expect(y('GIGI') < y('DIFENSORI'), isTrue);
+      expect(y('DIFENSORI') < y('CARLO'), isTrue);
+      expect(y('LUIGI') < y('ATTACCANTI'), isTrue);
+      expect(y('ATTACCANTI') < y('MARIO'), isTrue);
+    });
+
+    testWidgets('shows no statistics on the cards', (tester) async {
+      await pumpRoster(tester);
+
+      expect(find.textContaining('×'), findsNothing);
+      expect(find.text('👑'), findsNothing);
+    });
+
+    testWidgets('lays the players of a role side by side', (tester) async {
+      await pumpRoster(tester);
+
+      final carlo = tester.getCenter(find.text('CARLO'));
+      final luigi = tester.getCenter(find.text('LUIGI'));
+      expect(carlo.dy, luigi.dy);
+      expect(carlo.dx < luigi.dx, isTrue);
+    });
+
+    testWidgets('the card menu opens the edit form', (tester) async {
+      await pumpRoster(tester);
+
+      await tester.tap(find.byIcon(Icons.more_vert_rounded).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Modifica'), findsOneWidget);
+      expect(find.text('Elimina'), findsOneWidget);
+
+      await tester.tap(find.text('Modifica'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Gigi'), findsOneWidget);
+    });
+
+    testWidgets('the card menu asks before deleting', (tester) async {
+      await pumpRoster(tester);
+
+      await tester.tap(find.byIcon(Icons.more_vert_rounded).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Elimina'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ELIMINA GIOCATORE?'), findsOneWidget);
+      verifyNever(() => deletePlayer(any()));
+    });
+
+    testWidgets('tapping a role chip filters, tapping it again clears',
+        (tester) async {
+      await pumpRoster(tester);
+
+      await tester.tap(find.text('DIF'));
+      await tester.pumpAndSettle();
+      expect(find.text('LUIGI'), findsOneWidget);
+      expect(find.text('CARLO'), findsOneWidget);
+      expect(find.text('MARIO'), findsNothing);
+      expect(find.text('GIGI'), findsNothing);
+
+      await tester.tap(find.text('DIF'));
+      await tester.pumpAndSettle();
+      expect(find.text('MARIO'), findsOneWidget);
+      expect(find.text('GIGI'), findsOneWidget);
+    });
+
+    testWidgets('a role with no players shows the empty result',
+        (tester) async {
+      await pumpRoster(tester);
+
+      await tester.tap(find.text('CEN'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('NESSUN RISULTATO'), findsOneWidget);
+    });
+
+    testWidgets('does not overflow on a narrow, scaled screen', (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(1.3)),
+          child: child!,
+        ),
+        home: ChangeNotifierProvider<PlayersController>.value(
+          value: controller,
+          child: const PlayersView(),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('GIGI'), findsOneWidget);
+    });
   });
 }

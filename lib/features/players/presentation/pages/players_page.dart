@@ -132,7 +132,7 @@ class PlayersView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<PlayersController>();
-    final players = controller.visiblePlayers;
+    final groups = _groupByRole(controller.visiblePlayers);
 
     return Scaffold(
       backgroundColor: AppTheme.bg,
@@ -152,26 +152,65 @@ class PlayersView extends StatelessWidget {
                   icon: Icons.people_outline, label: 'Nessun giocatore')
               : Column(
                   children: [
+                    _RoleFilterBar(
+                      total: controller.players.length,
+                      counts: controller.roleCounts,
+                      selected: controller.roleFilter,
+                      onSelected: controller.setRoleFilter,
+                    ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
                       child: PlayerSearchField(onChanged: controller.setQuery),
                     ),
                     Expanded(
-                      child: players.isEmpty
+                      child: groups.isEmpty
                           ? const _EmptyState(
                               icon: Icons.search_off_rounded,
                               label: 'Nessun risultato')
-                          : ListView.builder(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 10),
-                              itemCount: players.length,
-                              itemBuilder: (_, i) => _PlayerRow(
-                                player: players[i],
-                                onEdit: () => _showEditDialog(
-                                    context, controller, players[i]),
-                                onDelete: () => _confirmDelete(
-                                    context, controller, players[i]),
-                              ),
+                          : CustomScrollView(
+                              slivers: [
+                                for (final g in groups) ...[
+                                  SliverPadding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14),
+                                    sliver: SliverToBoxAdapter(
+                                      child: _RoleHeader(
+                                          group: g.group,
+                                          count: g.players.length),
+                                    ),
+                                  ),
+                                  SliverPadding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14),
+                                    sliver: SliverGrid.builder(
+                                      gridDelegate:
+                                          SliverGridDelegateWithMaxCrossAxisExtent(
+                                        // 3 figurine per riga sui telefoni
+                                        // normali, 2 su quelli stretti
+                                        maxCrossAxisExtent: 150,
+                                        mainAxisSpacing: 10,
+                                        crossAxisSpacing: 10,
+                                        // l'altezza segue il testo ingrandito
+                                        mainAxisExtent: 116 +
+                                            MediaQuery.textScalerOf(context)
+                                                .scale(36),
+                                      ),
+                                      itemCount: g.players.length,
+                                      itemBuilder: (_, i) => _PlayerCard(
+                                        player: g.players[i],
+                                        onEdit: () => _showEditDialog(
+                                            context, controller, g.players[i]),
+                                        onDelete: () => _confirmDelete(
+                                            context, controller, g.players[i]),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                // spazio in fondo: il FAB non copre l'ultima
+                                // riga
+                                const SliverToBoxAdapter(
+                                    child: SizedBox(height: 88)),
+                              ],
                             ),
                     ),
                   ],
@@ -179,6 +218,223 @@ class PlayersView extends StatelessWidget {
       floatingActionButton: FloatingActionButton(
         onPressed: () => _showAddDialog(context, controller),
         child: const Icon(Icons.person_add_rounded),
+      ),
+    );
+  }
+}
+
+/// Giocatori divisi per reparto, nell'ordine P, D, C, A; i ruoli sconosciuti
+/// finiscono in fondo. I reparti vuoti sono omessi.
+List<({String group, List<Player> players})> _groupByRole(
+    List<Player> players) {
+  return [
+    for (final group in [...playerRoleGroups, otherRoleGroup])
+      (
+        group: group,
+        players: players.where((p) => roleGroupOf(p.role) == group).toList()
+      ),
+  ].where((g) => g.players.isNotEmpty).toList();
+}
+
+Color _roleColor(String group) => switch (group) {
+      'P' => AppTheme.accentGold,
+      'D' => AppTheme.accentBlue,
+      'C' => AppTheme.accentGreen,
+      'A' => AppTheme.accentRed,
+      _ => AppTheme.textMuted,
+    };
+
+/// Nome del reparto (plurale) e sigla usata nei filtri.
+({String plural, String short}) _roleNames(String group) => switch (group) {
+      'P' => (plural: 'Portieri', short: 'POR'),
+      'D' => (plural: 'Difensori', short: 'DIF'),
+      'C' => (plural: 'Centrocampisti', short: 'CEN'),
+      'A' => (plural: 'Attaccanti', short: 'ATT'),
+      _ => (plural: 'Altri', short: 'ALTRI'),
+    };
+
+/// Composizione della rosa per reparto; ogni voce filtra la lista.
+class _RoleFilterBar extends StatelessWidget {
+  const _RoleFilterBar({
+    required this.total,
+    required this.counts,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final int total;
+  final Map<String, int> counts;
+  final String? selected;
+  final ValueChanged<String?> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = [
+      ...playerRoleGroups,
+      if (counts.containsKey(otherRoleGroup)) otherRoleGroup,
+    ];
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        border: Border(bottom: BorderSide(color: AppTheme.border)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+            child: Row(
+              children: [
+                _RoleChip(
+                  label: 'TUTTI',
+                  count: total,
+                  color: AppTheme.textPrimary,
+                  selected: selected == null,
+                  onTap: () => onSelected(null),
+                ),
+                for (final g in groups) ...[
+                  const SizedBox(width: 8),
+                  _RoleChip(
+                    label: _roleNames(g).short,
+                    count: counts[g] ?? 0,
+                    color: _roleColor(g),
+                    selected: selected == g,
+                    onTap: () => onSelected(selected == g ? null : g),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          // Barra di composizione: un segmento per reparto, largo quanto
+          // il numero dei suoi giocatori.
+          if (total > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: SizedBox(
+                  height: 5,
+                  child: Row(
+                    children: [
+                      for (final g in groups)
+                        if ((counts[g] ?? 0) > 0)
+                          Expanded(
+                            flex: counts[g]!,
+                            child: Container(
+                              margin: const EdgeInsets.only(right: 2),
+                              color: _roleColor(g).withValues(
+                                  alpha: selected == null || selected == g
+                                      ? 0.9
+                                      : 0.25),
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RoleChip extends StatelessWidget {
+  const _RoleChip({
+    required this.label,
+    required this.count,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? color.withValues(alpha: 0.15) : AppTheme.surfaceAlt,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? color.withValues(alpha: 0.6) : AppTheme.border,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                color: selected ? color : AppTheme.textSecondary,
+                fontSize: 10,
+                fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
+                letterSpacing: 1.2,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '$count',
+              style: TextStyle(
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RoleHeader extends StatelessWidget {
+  const _RoleHeader({required this.group, required this.count});
+
+  final String group;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _roleColor(group);
+    return Padding(
+      padding: const EdgeInsets.only(top: 16, bottom: 10),
+      child: Row(
+        children: [
+          Container(
+              width: 3,
+              height: 18,
+              color: color,
+              margin: const EdgeInsets.only(right: 10)),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: FifaLabel(_roleNames(group).plural,
+                  color: color, fontSize: 11),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text('$count',
+              style: TextStyle(
+                  color: AppTheme.textMuted,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800)),
+          const SizedBox(width: 10),
+          Expanded(child: Container(height: 1, color: AppTheme.border)),
+        ],
       ),
     );
   }
@@ -205,8 +461,12 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
-class _PlayerRow extends StatelessWidget {
-  const _PlayerRow(
+enum _PlayerAction { edit, delete }
+
+/// "Figurina" del giocatore: foto in evidenza, nome e ruolo, nei colori del
+/// reparto. Modifica ed elimina stanno nel menu ⋮ in alto a destra.
+class _PlayerCard extends StatelessWidget {
+  const _PlayerCard(
       {required this.player, required this.onEdit, required this.onDelete});
 
   final Player player;
@@ -215,57 +475,112 @@ class _PlayerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final color = _roleColor(roleGroupOf(player.role));
+
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        leading: PlayerAvatar(
-            name: player.name,
-            icon: player.icon,
-            imagePath: player.imagePath,
-            radius: 22),
-        title: Text(player.name.toUpperCase(),
-            style: TextStyle(
-                color: AppTheme.textPrimary,
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.2)),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FifaBadge(player.role,
-                  color: switch (player.role) {
-                    'P' => AppTheme.accentGold,
-                    'D' => AppTheme.accentBlue,
-                    'C' => AppTheme.accentGreen,
-                    'A' => AppTheme.accentRed,
-                    _ => AppTheme.textMuted,
-                  }),
-            ],
-          ),
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              icon: Icon(Icons.edit_rounded,
-                  color: AppTheme.textSecondary, size: 20),
-              onPressed: onEdit,
-            ),
-            IconButton(
-              icon: Icon(Icons.delete_outline_rounded,
-                  color: AppTheme.accentRed, size: 20),
-              onPressed: onDelete,
-            ),
+        // colore del reparto in alto, che si spegne verso il basso
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: const [0, 0.7],
+          colors: [
+            Color.alphaBlend(color.withValues(alpha: 0.22), AppTheme.surface),
+            AppTheme.surface,
           ],
         ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 14, 8, 10),
+              child: Column(
+                children: [
+                  // Foto con anello del colore del reparto
+                  Container(
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: color, width: 2),
+                      boxShadow: [
+                        BoxShadow(
+                            color: color.withValues(alpha: 0.25),
+                            blurRadius: 12),
+                      ],
+                    ),
+                    child: PlayerAvatar(
+                        name: player.name,
+                        icon: player.icon,
+                        imagePath: player.imagePath,
+                        radius: 30),
+                  ),
+                  const Spacer(),
+                  Text(
+                    player.name.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: AppTheme.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1),
+                  ),
+                  const SizedBox(height: 6),
+                  FifaBadge(player.role, color: color),
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            right: 0,
+            child: SizedBox(
+              width: 34,
+              height: 34,
+              child: PopupMenuButton<_PlayerAction>(
+                tooltip: 'Azioni',
+                padding: EdgeInsets.zero,
+                iconSize: 18,
+                color: AppTheme.surfaceAlt,
+                icon: Icon(Icons.more_vert_rounded, color: AppTheme.textMuted),
+                onSelected: (action) => switch (action) {
+                  _PlayerAction.edit => onEdit(),
+                  _PlayerAction.delete => onDelete(),
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: _PlayerAction.edit,
+                    child: Row(
+                      children: [
+                        Icon(Icons.edit_rounded,
+                            color: AppTheme.textSecondary, size: 18),
+                        const SizedBox(width: 10),
+                        Text('Modifica',
+                            style: TextStyle(color: AppTheme.textPrimary)),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: _PlayerAction.delete,
+                    child: Row(
+                      children: [
+                        Icon(Icons.delete_outline_rounded,
+                            color: AppTheme.accentRed, size: 18),
+                        const SizedBox(width: 10),
+                        Text('Elimina',
+                            style: TextStyle(color: AppTheme.accentRed)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

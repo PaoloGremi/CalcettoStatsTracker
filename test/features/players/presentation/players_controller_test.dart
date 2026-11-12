@@ -200,4 +200,49 @@ void main() {
       expect(controller.visiblePlayers.map((p) => p.name), ['Luigi']);
     });
   });
+
+  group('role filter', () {
+    const roster = [
+      Player(id: 'p1', name: 'Mario', role: 'A', icon: 'x'),
+      Player(id: 'p2', name: 'Luigi', role: 'D', icon: 'x'),
+      Player(id: 'p3', name: 'Marco', role: 'D', icon: 'x'),
+      Player(id: 'p4', name: 'Jolly', role: '', icon: 'x'),
+    ];
+
+    setUp(() async {
+      when(() => getAllPlayers())
+          .thenAnswer((_) async => Result.success(roster));
+      await controller.load();
+    });
+
+    test('roleCounts groups the whole roster, unknown roles together', () {
+      controller.setQuery('mar');
+
+      expect(controller.roleCounts, {'A': 1, 'D': 2, otherRoleGroup: 1});
+    });
+
+    test('setRoleFilter narrows visiblePlayers and notifies listeners', () {
+      var notified = 0;
+      controller.addListener(() => notified++);
+
+      controller.setRoleFilter('D');
+
+      expect(controller.roleFilter, 'D');
+      expect(controller.visiblePlayers.map((p) => p.name), ['Luigi', 'Marco']);
+      expect(notified, 1);
+
+      controller.setRoleFilter(otherRoleGroup);
+      expect(controller.visiblePlayers.map((p) => p.name), ['Jolly']);
+
+      controller.setRoleFilter(null);
+      expect(controller.visiblePlayers, hasLength(4));
+    });
+
+    test('role filter and query combine', () {
+      controller.setRoleFilter('D');
+      controller.setQuery('mar');
+
+      expect(controller.visiblePlayers.map((p) => p.name), ['Marco']);
+    });
+  });
 }

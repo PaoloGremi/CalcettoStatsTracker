@@ -159,6 +159,7 @@ class _PlayerFormDialogState extends State<PlayerFormDialog> {
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 initialValue: _selectedRole,
+                isExpanded: true, // il testo si adatta alla larghezza
                 decoration: const InputDecoration(labelText: 'RUOLO'),
                 dropdownColor: AppTheme.surfaceAlt,
                 items: [
