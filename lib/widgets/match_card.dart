@@ -5,32 +5,26 @@ import 'package:intl/intl.dart';
 import '../core/util/date_formatters.dart';
 import '../core/util/player_lookup.dart';
 import '../models/match_model.dart';
-import '../models/field_model.dart';
 import '../screens/match_detail_screen.dart';
-import '../screens/edit_match_screen.dart';
+import '../screens/vote_screen.dart';
 import '../services/data_service.dart';
+import '../services/match_history.dart';
 import '../theme/app_theme.dart';
+import 'match_ui.dart';
 
 class MatchCard extends StatelessWidget {
   final MatchModel match;
-  const MatchCard({required this.match, super.key});
 
-  // ── Helpers ──────────────────────────────────────────────────
+  /// Giocatore principale: se era in campo, colori ed esito sono dal suo
+  /// punto di vista e il suo nome è evidenziato.
+  final String? mainPlayerId;
 
-  /// Ritorna il FieldModel corrispondente a match.fieldLocation (che è l'ID).
-  FieldModel? _field(BuildContext context) =>
-      Provider.of<DataService>(context, listen: false)
-          .getFieldById(match.fieldLocation);
-
-  String _locationLabel(BuildContext context) {
-    final f = _field(context);
-    if (f != null) return f.name;
-    return match.fieldLocation == 'Other' ? 'Campo Sportivo' : match.fieldLocation;
-  }
+  const MatchCard({required this.match, this.mainPlayerId, super.key});
 
   /// Ritorna null se si deve usare l'asset di fallback, altrimenti il path del file.
   String? _fieldImageFilePath(BuildContext context) {
-    final f = _field(context);
+    final f = Provider.of<DataService>(context, listen: false)
+        .getFieldById(match.fieldLocation);
     if (f != null && f.imagePath != null && File(f.imagePath!).existsSync()) {
       return f.imagePath;
     }
@@ -39,33 +33,20 @@ class MatchCard extends StatelessWidget {
 
   String get _legacyAsset => 'assets/images/sfondoPalloneGenerico.png';
 
-  String _playerName(String id) => resolvePlayerName(id, fallback: '?');
-
-  // ── Colore risultato ─────────────────────────────────────────
-
-  Color _accentColor() {
-    if (match.scoreA > match.scoreB) return AppTheme.accentGreen;
-    if (match.scoreB > match.scoreA) return AppTheme.accentRed;
-    return AppTheme.accentGold;
-  }
-
-  String _resultLabel() {
-    if (match.scoreA > match.scoreB) return 'VITTORIA BIANCHI';
-    if (match.scoreB > match.scoreA) return 'VITTORIA COLORATI';
-    return 'PAREGGIO';
-  }
+  List<({String name, bool me})> _names(List<String> ids) => [
+        for (final id in ids)
+          (name: resolvePlayerName(id, fallback: '?'), me: id == mainPlayerId),
+      ];
 
   @override
   Widget build(BuildContext context) {
     final date = DateFormat('EEE dd MMM yyyy', 'it_IT').format(match.date);
     final time = formatTime(match.date);
-    final teamANames = match.teamA.map(_playerName).toList();
-    final teamBNames = match.teamB.map(_playerName).toList();
-    final accent = _accentColor();
+    final mine = outcomeFor(match, mainPlayerId);
+    final accent = matchAccent(match, mine);
     final mvpName = resolvePlayerName(match.mvp);
     final hustleName = resolvePlayerName(match.hustlePlayer);
     final bestGoalName = resolvePlayerName(match.bestGoalPlayer);
-
     final fieldImagePath = _fieldImageFilePath(context);
 
     return GestureDetector(
@@ -94,7 +75,7 @@ class MatchCard extends StatelessWidget {
               _FieldHeader(
                 fieldImagePath: fieldImagePath,
                 fallbackAsset: _legacyAsset,
-                locationLabel: _locationLabel(context),
+                locationLabel: matchLocationLabel(context, match),
                 date: date,
                 time: time,
               ),
@@ -104,9 +85,16 @@ class MatchCard extends StatelessWidget {
                 scoreA: match.scoreA,
                 scoreB: match.scoreB,
                 accent: accent,
-                resultLabel: _resultLabel(),
-                teamANames: teamANames,
-                teamBNames: teamBNames,
+                resultLabel: matchResultLabel(match, mine),
+                teamA: _names(match.teamA),
+                teamB: _names(match.teamB),
+                onVote: MatchHistory.votesMissing(match)
+                    ? () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => VoteScreen(match: match)),
+                        )
+                    : null,
               ),
 
               // ── ZONA 3: Footer premi + elimina ────────────────
@@ -179,23 +167,22 @@ class _FieldHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 // Nome campo
-                Row(
-                  children: [
-                    const Icon(Icons.sports_soccer,
-                        color: Colors.white, size: 16),
-                    const SizedBox(width: 6),
-                    Text(
-                      locationLabel.toUpperCase(),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 13,
-                        letterSpacing: 2,
-                      ),
+                const Icon(Icons.sports_soccer, color: Colors.white, size: 16),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    locationLabel.toUpperCase(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 13,
+                      letterSpacing: 2,
                     ),
-                  ],
+                  ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 10),
                 // Data + ora
                 Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -249,17 +236,37 @@ class _ScoreSection extends StatelessWidget {
   final int scoreB;
   final Color accent;
   final String resultLabel;
-  final List<String> teamANames;
-  final List<String> teamBNames;
+  final List<({String name, bool me})> teamA;
+  final List<({String name, bool me})> teamB;
+
+  /// Apre la schermata voti; `null` se i voti ci sono già tutti.
+  final VoidCallback? onVote;
 
   const _ScoreSection({
     required this.scoreA,
     required this.scoreB,
     required this.accent,
     required this.resultLabel,
-    required this.teamANames,
-    required this.teamBNames,
+    required this.teamA,
+    required this.teamB,
+    required this.onVote,
   });
+
+  /// Nome di un giocatore; quello del giocatore principale è in evidenza.
+  Widget _name(({String name, bool me}) p, {TextAlign? align}) => Padding(
+        padding: const EdgeInsets.only(bottom: 3),
+        child: Text(
+          p.name.toUpperCase(),
+          style: TextStyle(
+            color: p.me ? AppTheme.textPrimary : AppTheme.textSecondary,
+            fontSize: 10,
+            fontWeight: p.me ? FontWeight.w900 : FontWeight.w700,
+            letterSpacing: 0.5,
+          ),
+          textAlign: align,
+          overflow: TextOverflow.ellipsis,
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -286,19 +293,7 @@ class _ScoreSection extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    ...teamANames.map((name) => Padding(
-                          padding: const EdgeInsets.only(bottom: 3),
-                          child: Text(
-                            name.toUpperCase(),
-                            style: TextStyle(
-                              color: AppTheme.textSecondary,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.5,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        )),
+                    ...teamA.map(_name),
                   ],
                 ),
               ),
@@ -347,20 +342,7 @@ class _ScoreSection extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    ...teamBNames.map((name) => Padding(
-                          padding: const EdgeInsets.only(bottom: 3),
-                          child: Text(
-                            name.toUpperCase(),
-                            style: TextStyle(
-                              color: AppTheme.textSecondary,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.5,
-                            ),
-                            textAlign: TextAlign.end,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        )),
+                    ...teamB.map((p) => _name(p, align: TextAlign.end)),
                   ],
                 ),
               ),
@@ -369,24 +351,64 @@ class _ScoreSection extends StatelessWidget {
 
           const SizedBox(height: 12),
 
-          // Badge risultato
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(30),
-              border:
-                  Border.all(color: accent.withValues(alpha: 0.35), width: 1),
-            ),
-            child: Text(
-              resultLabel,
-              style: TextStyle(
-                color: accent,
-                fontSize: 10,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 3,
+          // Badge risultato + avviso voti mancanti
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(30),
+                  border: Border.all(
+                      color: accent.withValues(alpha: 0.35), width: 1),
+                ),
+                child: Text(
+                  resultLabel,
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 3,
+                  ),
+                ),
               ),
-            ),
+              if (onVote != null)
+                InkWell(
+                  borderRadius: BorderRadius.circular(30),
+                  onTap: onVote,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: AppTheme.accentOrange.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(30),
+                      border: Border.all(
+                          color: AppTheme.accentOrange.withValues(alpha: 0.45)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.rate_review_outlined,
+                            color: AppTheme.accentOrange, size: 12),
+                        const SizedBox(width: 6),
+                        Text(
+                          'VOTI MANCANTI',
+                          style: TextStyle(
+                            color: AppTheme.accentOrange,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ),
@@ -475,14 +497,12 @@ class _FooterSection extends StatelessWidget {
                     label: 'MVP',
                     name: mvp,
                     color: AppTheme.accentGold)),
-
           if (hasMvp && (hasHustle || hasBestGoal))
             Container(
                 width: 1,
                 height: 34,
                 color: AppTheme.border,
                 margin: const EdgeInsets.symmetric(horizontal: 8)),
-
           if (hasHustle)
             Expanded(
                 child: _AwardBadge(
@@ -490,14 +510,12 @@ class _FooterSection extends StatelessWidget {
                     label: 'COMBATTIVO',
                     name: hustle,
                     color: AppTheme.accentOrange)),
-
           if (hasHustle && hasBestGoal)
             Container(
                 width: 1,
                 height: 34,
                 color: AppTheme.border,
                 margin: const EdgeInsets.symmetric(horizontal: 8)),
-
           if (hasBestGoal)
             Expanded(
                 child: _AwardBadge(
@@ -505,68 +523,24 @@ class _FooterSection extends StatelessWidget {
                     label: 'BEST GOAL',
                     name: bestGoal,
                     color: AppTheme.accentGreen)),
-
           if (!hasAny)
             Expanded(
               child: Text('Nessun premio assegnato',
                   style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
             ),
-
           const SizedBox(width: 8),
-
-          // Bottone modifica
-          GestureDetector(
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => EditMatchScreen(match: match)),
-            ),
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.amber.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.amber.withValues(alpha: 0.25)),
-              ),
-              child:
-                  const Icon(Icons.edit_rounded, color: Colors.amber, size: 20),
-            ),
+          MatchActionButton(
+            icon: Icons.edit_rounded,
+            color: AppTheme.accentGold,
+            tooltip: 'Modifica',
+            onTap: () => openEditMatch(context, match),
           ),
-
           const SizedBox(width: 8),
-
-          // Bottone elimina
-          GestureDetector(
-            onTap: () async {
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (_) => AlertDialog(
-                  title: const Text('Elimina partita?'),
-                  content: const Text('Vuoi eliminare questa partita?'),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: const Text('No')),
-                    ElevatedButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('Sì')),
-                  ],
-                ),
-              );
-              if (ok == true && context.mounted) {
-                final data = Provider.of<DataService>(context, listen: false);
-                await data.deleteMatch(match.id);
-              }
-            },
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.red.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.red.withValues(alpha: 0.25)),
-              ),
-              child: const Icon(Icons.delete_outline_rounded,
-                  color: Colors.redAccent, size: 20),
-            ),
+          MatchActionButton(
+            icon: Icons.delete_outline_rounded,
+            color: AppTheme.accentRed,
+            tooltip: 'Elimina',
+            onTap: () => confirmDeleteMatch(context, match),
           ),
         ],
       ),
