@@ -1,4 +1,4 @@
-/// Tema stagionale automatico per gli effetti decorativi della splash screen.
+/// Tema stagionale automatico per le decorazioni di avvio e home.
 ///
 /// Funzioni pure (nessuna dipendenza Flutter/UI), testabili passando una
 /// [DateTime] esplicita invece di affidarsi a [DateTime.now()].
@@ -11,7 +11,7 @@ enum SeasonalTheme { none, christmas, easter, halloween, summer }
 /// Le finestre non si sovrappongono mai (Pasqua cade sempre tra marzo e
 /// aprile), quindi l'ordine dei controlli non è critico per la correttezza,
 /// ma riflette comunque le festività "a mese fisso" prima di quella mobile:
-/// - Dicembre (1–31) → Natale
+/// - Dal 1° dicembre al 6 gennaio → Natale
 /// - Ottobre (1–31) → Halloween
 /// - Giugno–Agosto → Estate
 /// - Da una settimana prima di Pasqua a Pasquetta inclusa → Pasqua
@@ -19,7 +19,9 @@ enum SeasonalTheme { none, christmas, easter, halloween, summer }
 SeasonalTheme resolveSeasonalTheme([DateTime? now]) {
   final today = _dateOnly(now ?? DateTime.now());
 
-  if (today.month == 12) return SeasonalTheme.christmas;
+  if (today.month == 12 || (today.month == 1 && today.day <= 6)) {
+    return SeasonalTheme.christmas;
+  }
   if (today.month == 10) return SeasonalTheme.halloween;
   if (today.month >= 6 && today.month <= 8) return SeasonalTheme.summer;
 

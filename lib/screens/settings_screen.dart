@@ -403,7 +403,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                   // ── ASPETTO ───────────────────────────────────────
                   FifaSectionHeader('Aspetto', accent: AppTheme.accentBlue),
-                  const FifaCard(child: _ThemeSelector()),
+                  const FifaCard(
+                    child: Column(
+                      children: [_ThemeSelector(), _DecorationsSwitch()],
+                    ),
+                  ),
 
                   // ── OBIETTIVI ANNUALI ─────────────────────────────
                   FifaSectionHeader('Obiettivi $_year',
@@ -1063,6 +1067,33 @@ class _ThemeSelector extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Decorazioni festive, applicate subito come il tema.
+class _DecorationsSwitch extends StatelessWidget {
+  const _DecorationsSwitch();
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = context.watch<ThemeController>();
+    return Material(
+      type: MaterialType.transparency,
+      child: SwitchListTile(
+        contentPadding: const EdgeInsets.only(top: 6),
+        title: Text('Decorazioni festive',
+            style: TextStyle(
+                color: AppTheme.textPrimary,
+                fontSize: 14,
+                fontWeight: FontWeight.w700)),
+        subtitle: Text(
+            "Natale, Pasqua, estate e Halloween, all'avvio e in home",
+            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+        activeThumbColor: AppTheme.accentGreen,
+        value: controller.decorations,
+        onChanged: controller.setDecorations,
+      ),
     );
   }
 }

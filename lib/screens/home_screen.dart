@@ -8,9 +8,11 @@ import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import '../core/network/openai_service.dart';
 import '../core/util/player_lookup.dart';
+import '../core/util/seasonal_theme.dart';
 import '../services/annual_goals.dart';
 import '../services/data_service.dart';
 import '../theme/app_theme.dart';
+import '../theme/theme_controller.dart';
 import '../features/players/presentation/pages/players_page.dart';
 import '../core/di/service_locator.dart';
 import '../features/calendar/presentation/activity_calendar_page.dart';
@@ -28,11 +30,16 @@ import 'settings_screen.dart';
 import '../widgets/add_action_menu.dart';
 import '../widgets/annual_goals_card.dart';
 import '../widgets/goal_feedback.dart';
+import '../widgets/seasonal_overlay.dart';
+import '../widgets/seasonal_painters.dart';
 import 'fields_screen.dart';
 import '../services/player_stats_calculator.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  /// Forza una decorazione stagionale, come in `SplashScreen`: solo per prove.
+  final SeasonalTheme? debugForceTheme;
+
+  const HomeScreen({super.key, this.debugForceTheme});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -224,6 +231,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           AppTheme.isLight ? Brightness.dark : Brightness.light,
     ));
 
+    final season = widget.debugForceTheme ??
+        (context.watch<ThemeController>().decorations
+            ? resolveSeasonalTheme()
+            : SeasonalTheme.none);
     final data = Provider.of<DataService>(context, listen: false);
     final players = data.getAllPlayers();
     final mainPlayer = _settings.mainPlayerId != null
@@ -301,8 +312,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
+                Positioned.fill(
+                  child: SeasonalOverlay(theme: season, compact: true),
+                ),
                 Center(
                   child: _FutCard(
+                    snowy: season == SeasonalTheme.christmas,
                     player: mainPlayer,
                     settings: _settings,
                     buildAvatar: _buildShieldAvatar,
@@ -861,7 +876,11 @@ class _FutCard extends StatelessWidget {
   final AppSettings settings;
   final Widget Function(dynamic, double) buildAvatar;
 
+  /// Neve posata sul bordo alto.
+  final bool snowy;
+
   const _FutCard({
+    required this.snowy,
     required this.player,
     required this.settings,
     required this.buildAvatar,
@@ -906,7 +925,10 @@ class _FutCard extends StatelessWidget {
           cardH = constraints.maxHeight;
           cardW = cardH * aspect;
         }
-        return _buildCard(c, stats, cardW, cardH);
+        return CustomPaint(
+          foregroundPainter: snowy ? const SnowCapPainter() : null,
+          child: _buildCard(c, stats, cardW, cardH),
+        );
       },
     );
   }

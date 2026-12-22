@@ -280,6 +280,22 @@ void main() {
       await tearDownData(tester);
     });
 
+    testWidgets('festive decorations switch applies at once', (tester) async {
+      await setUpData(tester);
+      await pump(tester);
+      final tile = find.widgetWithText(SwitchListTile, 'Decorazioni festive');
+      expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool(ThemeController.decorationsKey), isFalse);
+
+      await tearDownData(tester);
+    });
+
     testWidgets('keeps the goals saved before they had a year', (tester) async {
       await setUpData(tester, prefs: {'main_player_id': 'me', 'goal_wins': 33});
       await pump(tester);

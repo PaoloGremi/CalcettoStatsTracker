@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import '../core/util/seasonal_theme.dart';
 import '../theme/app_theme.dart';
+import '../theme/theme_controller.dart';
 import '../widgets/seasonal_overlay.dart';
 import 'home_screen.dart';
 
@@ -38,7 +40,10 @@ class _SplashScreenState extends State<SplashScreen>
   void initState() {
     super.initState();
 
-    _seasonalTheme = widget.debugForceTheme ?? resolveSeasonalTheme();
+    _seasonalTheme = widget.debugForceTheme ??
+        (context.read<ThemeController>().decorations
+            ? resolveSeasonalTheme()
+            : SeasonalTheme.none);
 
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
@@ -81,10 +86,13 @@ class _SplashScreenState extends State<SplashScreen>
 
   Future<void> _runSequence() async {
     await Future.delayed(const Duration(milliseconds: 200));
+    if (!mounted) return;
     await _shieldCtrl.forward();
     await Future.delayed(const Duration(milliseconds: 100));
+    if (!mounted) return;
     await _textCtrl.forward();
     await Future.delayed(const Duration(milliseconds: 1200));
+    if (!mounted) return;
     await _overlayCtrl.forward();
     if (!mounted) return;
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -113,6 +121,12 @@ class _SplashScreenState extends State<SplashScreen>
         SeasonalTheme.summer => AppTheme.accentBlue,
         SeasonalTheme.easter => AppTheme.accentGreen,
         SeasonalTheme.none => AppTheme.accentGold,
+      };
+
+  String get _tagline => switch (_seasonalTheme) {
+        SeasonalTheme.christmas => '⚽ BUONE FESTE',
+        SeasonalTheme.easter => '⚽ BUONA PASQUA',
+        _ => '⚽ EMOZIONI DA SEGNARE',
       };
 
   @override
@@ -153,8 +167,10 @@ class _SplashScreenState extends State<SplashScreen>
           ),
 
           // ── Effetti stagionali (neve, uova, zucche, sole...) ──
-          if (_seasonalTheme != SeasonalTheme.none)
-            SeasonalOverlay(theme: _seasonalTheme),
+          SeasonalOverlay(
+            theme: _seasonalTheme,
+            topInset: MediaQuery.viewPaddingOf(context).top,
+          ),
 
           // ── Contenuto centrale ────────────────────────────────
           LayoutBuilder(
@@ -256,7 +272,7 @@ class _SplashScreenState extends State<SplashScreen>
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
-                              '⚽ EMOZIONI DA SEGNARE',
+                              _tagline,
                               style: TextStyle(
                                 color: AppTheme.accentGreen,
                                 fontSize: 11,

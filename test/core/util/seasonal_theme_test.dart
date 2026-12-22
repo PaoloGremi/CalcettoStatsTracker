@@ -13,16 +13,20 @@ void main() {
   });
 
   group('resolveSeasonalTheme', () {
-    test('December is entirely christmas', () {
+    test('christmas goes from December 1st to January 6th', () {
       expect(resolveSeasonalTheme(DateTime(2026, 12, 1)),
           SeasonalTheme.christmas);
       expect(resolveSeasonalTheme(DateTime(2026, 12, 31)),
           SeasonalTheme.christmas);
+      expect(
+          resolveSeasonalTheme(DateTime(2027, 1, 1)), SeasonalTheme.christmas);
+      expect(resolveSeasonalTheme(DateTime(2027, 1, 6, 23, 59)),
+          SeasonalTheme.christmas);
     });
 
-    test('boundaries around December are none', () {
+    test('boundaries around christmas are none', () {
       expect(resolveSeasonalTheme(DateTime(2026, 11, 30)), SeasonalTheme.none);
-      expect(resolveSeasonalTheme(DateTime(2027, 1, 1)), SeasonalTheme.none);
+      expect(resolveSeasonalTheme(DateTime(2027, 1, 7)), SeasonalTheme.none);
     });
 
     test('October is entirely halloween', () {

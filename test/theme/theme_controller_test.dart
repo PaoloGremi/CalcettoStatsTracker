@@ -49,4 +49,21 @@ void main() {
 
     expect(notified, 0);
   });
+
+  test('decorations are on by default, switch off and persist', () async {
+    SharedPreferences.setMockInitialValues({});
+    final controller = ThemeController();
+    await controller.load();
+    expect(controller.decorations, isTrue);
+    var notified = 0;
+    controller.addListener(() => notified++);
+
+    await controller.setDecorations(false);
+    await controller.setDecorations(false);
+
+    expect(notified, 1);
+    final reloaded = ThemeController();
+    await reloaded.load();
+    expect(reloaded.decorations, isFalse);
+  });
 }
