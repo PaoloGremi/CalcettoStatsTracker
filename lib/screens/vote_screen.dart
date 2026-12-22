@@ -4,10 +4,20 @@ import '../models/match_model.dart';
 import '../widgets/player_avatar.dart';
 import '../theme/app_theme.dart';
 import '../services/data_service.dart';
+import '../widgets/goal_feedback.dart';
 
 class VoteScreen extends StatefulWidget {
   final MatchModel match;
-  const VoteScreen({required this.match, super.key});
+
+  /// Se mostrare gli obiettivi avanzati dopo il salvataggio. Chi crea la
+  /// partita lo disattiva: alla fine mostra lui un messaggio unico.
+  final bool announceGoals;
+
+  const VoteScreen({
+    required this.match,
+    this.announceGoals = true,
+    super.key,
+  });
 
   @override
   State<VoteScreen> createState() => _VoteScreenState();
@@ -442,7 +452,11 @@ class _VoteScreenState extends State<VoteScreen> {
             ));
             if (!mounted) return;
             // ignore: use_build_context_synchronously
-            Navigator.pop(context);
+            final navigator = Navigator.of(context)..pop();
+            if (widget.announceGoals) {
+              announceMatchGoals(navigator, dataService,
+                  matchId: m.id, previous: m);
+            }
           },
           child: const Text('SALVA VOTI, GOL E COMMENTI'),
         ),

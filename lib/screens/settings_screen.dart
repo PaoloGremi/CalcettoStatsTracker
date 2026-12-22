@@ -7,7 +7,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/annual_goals.dart';
 import '../services/data_service.dart';
+import '../widgets/annual_goals_card.dart' show annualGoalColor, annualGoalIcon;
 import '../widgets/fifa_card.dart';
 import '../widgets/player_avatar.dart';
 import '../theme/app_theme.dart';
@@ -26,11 +28,6 @@ class SettingsKeys {
   static const nationality = 'info_nationality';
   static const favoriteTeam = 'info_favorite_team';
   static const jerseyNumber = 'info_jersey_number';
-  // Obiettivi annuali
-  static const goalMatches = 'goal_matches';
-  static const goalWins = 'goal_wins';
-  static const goalGoals = 'goal_goals';
-  static const goalMvp = 'goal_mvp';
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -39,8 +36,6 @@ class SettingsKeys {
 class AppSettings {
   final String? mainPlayerId;
   final String birthDate, foot, nationality, favoriteTeam, jerseyNumber;
-  // Obiettivi annuali
-  final int goalMatches, goalWins, goalGoals, goalMvp;
 
   const AppSettings({
     this.mainPlayerId,
@@ -49,10 +44,6 @@ class AppSettings {
     this.nationality = '',
     this.favoriteTeam = '',
     this.jerseyNumber = '',
-    this.goalMatches = 0,
-    this.goalWins = 0,
-    this.goalGoals = 0,
-    this.goalMvp = 0,
   });
 
   static Future<AppSettings> load() async {
@@ -64,10 +55,6 @@ class AppSettings {
       nationality: prefs.getString(SettingsKeys.nationality) ?? '',
       favoriteTeam: prefs.getString(SettingsKeys.favoriteTeam) ?? '',
       jerseyNumber: prefs.getString(SettingsKeys.jerseyNumber) ?? '',
-      goalMatches: prefs.getInt(SettingsKeys.goalMatches) ?? 0,
-      goalWins: prefs.getInt(SettingsKeys.goalWins) ?? 0,
-      goalGoals: prefs.getInt(SettingsKeys.goalGoals) ?? 0,
-      goalMvp: prefs.getInt(SettingsKeys.goalMvp) ?? 0,
     );
   }
 
@@ -78,10 +65,6 @@ class AppSettings {
     String? nationality,
     String? favoriteTeam,
     String? jerseyNumber,
-    int? goalMatches,
-    int? goalWins,
-    int? goalGoals,
-    int? goalMvp,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     if (mainPlayerId != null) {
@@ -100,14 +83,6 @@ class AppSettings {
     if (jerseyNumber != null) {
       await prefs.setString(SettingsKeys.jerseyNumber, jerseyNumber);
     }
-    if (goalMatches != null) {
-      await prefs.setInt(SettingsKeys.goalMatches, goalMatches);
-    }
-    if (goalWins != null) await prefs.setInt(SettingsKeys.goalWins, goalWins);
-    if (goalGoals != null) {
-      await prefs.setInt(SettingsKeys.goalGoals, goalGoals);
-    }
-    if (goalMvp != null) await prefs.setInt(SettingsKeys.goalMvp, goalMvp);
   }
 }
 
@@ -115,7 +90,21 @@ class AppSettings {
 // Schermata Impostazioni
 // ─────────────────────────────────────────────────────────────
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({
+    super.key,
+    this.trainingDates = const [],
+    this.showGoals = false,
+    this.today,
+  });
+
+  /// Date degli allenamenti, per l'avanzamento del relativo obiettivo.
+  final List<DateTime> trainingDates;
+
+  /// Apre la schermata già sugli obiettivi annuali.
+  final bool showGoals;
+
+  /// "Oggi", iniettabile nei test.
+  final DateTime? today;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -134,11 +123,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _jerseyCtrl = TextEditingController();
   String _foot = 'Destro';
 
-  // Obiettivi annuali
-  final _goalMatchesCtrl = TextEditingController();
-  final _goalWinsCtrl = TextEditingController();
-  final _goalGoalsCtrl = TextEditingController();
-  final _goalMvpCtrl = TextEditingController();
+  // Obiettivi dell'anno in corso
+  late final int _year = (widget.today ?? DateTime.now()).year;
+  final _goalCtrls = {
+    for (final k in AnnualGoalKind.values) k: TextEditingController(),
+  };
+  final _goalsKey = GlobalKey();
 
   /// Valori al caricamento: servono a capire se ci sono modifiche non salvate.
   String _savedSnapshot = '';
@@ -150,10 +140,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _nationality,
         _teamCtrl.text.trim(),
         _jerseyCtrl.text.trim(),
-        _goalMatchesCtrl.text.trim(),
-        _goalWinsCtrl.text.trim(),
-        _goalGoalsCtrl.text.trim(),
-        _goalMvpCtrl.text.trim(),
+        for (final c in _goalCtrls.values) c.text.trim(),
       ].join('\u0000');
 
   @override
@@ -170,6 +157,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _loadSettings() async {
     final s = await AppSettings.load();
+    final targets = await AnnualGoalTargets.load(_year);
     if (!mounted) return;
     setState(() {
       _mainPlayerId = s.mainPlayerId;
@@ -178,13 +166,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _nationality = s.nationality;
       _teamCtrl.text = s.favoriteTeam;
       _jerseyCtrl.text = s.jerseyNumber;
-      _goalMatchesCtrl.text = s.goalMatches > 0 ? '${s.goalMatches}' : '';
-      _goalWinsCtrl.text = s.goalWins > 0 ? '${s.goalWins}' : '';
-      _goalGoalsCtrl.text = s.goalGoals > 0 ? '${s.goalGoals}' : '';
-      _goalMvpCtrl.text = s.goalMvp > 0 ? '${s.goalMvp}' : '';
+      _goalCtrls.forEach((k, c) {
+        final target = targets[k] ?? 0;
+        c.text = target > 0 ? '$target' : '';
+      });
       _loading = false;
       _savedSnapshot = _snapshot();
     });
+    if (widget.showGoals) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final goals = _goalsKey.currentContext;
+        if (goals != null) Scrollable.ensureVisible(goals);
+      });
+    }
   }
 
   /// Uscita dalla schermata: chiede conferma se ci sono modifiche non
@@ -241,11 +235,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       nationality: _nationality,
       favoriteTeam: _teamCtrl.text.trim(),
       jerseyNumber: _jerseyCtrl.text.trim(),
-      goalMatches: int.tryParse(_goalMatchesCtrl.text.trim()) ?? 0,
-      goalWins: int.tryParse(_goalWinsCtrl.text.trim()) ?? 0,
-      goalGoals: int.tryParse(_goalGoalsCtrl.text.trim()) ?? 0,
-      goalMvp: int.tryParse(_goalMvpCtrl.text.trim()) ?? 0,
     );
+    await AnnualGoalTargets.save(_year, {
+      for (final e in _goalCtrls.entries)
+        e.key: int.tryParse(e.value.text.trim()) ?? 0,
+    });
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -305,10 +299,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _birthCtrl.dispose();
     _teamCtrl.dispose();
     _jerseyCtrl.dispose();
-    _goalMatchesCtrl.dispose();
-    _goalWinsCtrl.dispose();
-    _goalGoalsCtrl.dispose();
-    _goalMvpCtrl.dispose();
+    for (final c in _goalCtrls.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -322,21 +315,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         : null;
 
     // Avanzamento verso gli obiettivi: gli stessi numeri della card in home.
-    int? games, wins, goals;
-    if (mainPlayer != null) {
-      games = 0;
-      wins = 0;
-      goals = 0;
-      for (final m in data.getAllMatches()) {
-        goals = goals! + (m.goals[mainPlayer.id] ?? 0);
-        final inA = m.teamA.contains(mainPlayer.id);
-        if (!inA && !m.teamB.contains(mainPlayer.id)) continue;
-        games = games! + 1;
-        final mine = inA ? m.scoreA : m.scoreB;
-        final theirs = inA ? m.scoreB : m.scoreA;
-        if (mine > theirs) wins = wins! + 1;
-      }
-    }
+    Map<AnnualGoalKind, int>? totalsOf(int year) => mainPlayer == null
+        ? null
+        : AnnualGoals.totals(
+            playerId: mainPlayer.id,
+            matches: data.getAllMatches(),
+            trainingDates: widget.trainingDates,
+            year: year);
+    final thisYear = totalsOf(_year), lastYear = totalsOf(_year - 1);
 
     return PopScope(
       canPop: false,
@@ -420,49 +406,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const FifaCard(child: _ThemeSelector()),
 
                   // ── OBIETTIVI ANNUALI ─────────────────────────────
-                  FifaSectionHeader('Obiettivi Annuali',
-                      accent: AppTheme.accentGreen),
+                  FifaSectionHeader('Obiettivi $_year',
+                      key: _goalsKey, accent: AppTheme.accentGreen),
                   FifaCard(
                     child: Column(
                       children: [
-                        _InfoField(
-                          label: 'PARTITE GIOCATE',
-                          controller: _goalMatchesCtrl,
-                          hint: 'es. 50',
-                          icon: Icons.sports_soccer_rounded,
-                          digitsOnly: true,
-                          current: games,
-                        ),
-                        const FifaDivider(),
-                        _InfoField(
-                          label: 'VITTORIE',
-                          controller: _goalWinsCtrl,
-                          hint: 'es. 30',
-                          icon: Icons.emoji_events_rounded,
-                          iconColor: AppTheme.accentGold,
-                          digitsOnly: true,
-                          current: wins,
-                        ),
-                        const FifaDivider(),
-                        _InfoField(
-                          label: 'GOL',
-                          controller: _goalGoalsCtrl,
-                          hint: 'es. 20',
-                          icon: Icons.sports_score_rounded,
-                          iconColor: AppTheme.accentGreen,
-                          digitsOnly: true,
-                          current: goals,
-                        ),
-                        const FifaDivider(),
-                        _InfoField(
-                          label: 'PREMI MVP',
-                          controller: _goalMvpCtrl,
-                          hint: 'es. 5',
-                          icon: Icons.workspace_premium_rounded,
-                          iconColor: AppTheme.accentOrange,
-                          digitsOnly: true,
-                          current: mainPlayer?.mvpCount,
-                        ),
+                        for (final k in AnnualGoalKind.values) ...[
+                          if (k != AnnualGoalKind.values.first)
+                            const FifaDivider(),
+                          _InfoField(
+                            label: switch (k) {
+                              AnnualGoalKind.matches => 'PARTITE GIOCATE',
+                              AnnualGoalKind.mvp => 'PREMI MVP',
+                              _ => k.label.toUpperCase(),
+                            },
+                            controller: _goalCtrls[k]!,
+                            hint: switch (k) {
+                              AnnualGoalKind.matches => 'es. 50',
+                              AnnualGoalKind.mvp => 'es. 5',
+                              _ => 'es. 30',
+                            },
+                            icon: annualGoalIcon(k),
+                            iconColor: annualGoalColor(k),
+                            digitsOnly: true,
+                            maxLength: 4,
+                            current: thisYear?[k],
+                          ),
+                          _GoalSuggestion(
+                            lastYear: _year - 1,
+                            total: lastYear?[k] ?? 0,
+                            controller: _goalCtrls[k]!,
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -648,6 +623,48 @@ class _InfoField extends StatelessWidget {
           ],
         ],
       );
+}
+
+/// "Nel 2025: 41" e il pulsante che propone un traguardo un po' più alto.
+/// Nascosto se l'anno scorso non c'è nulla da confrontare.
+class _GoalSuggestion extends StatelessWidget {
+  const _GoalSuggestion({
+    required this.lastYear,
+    required this.total,
+    required this.controller,
+  });
+
+  final int lastYear, total;
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final suggestion = AnnualGoals.suggestionFor(total);
+    if (suggestion == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => Padding(
+        padding: const EdgeInsets.only(left: 30),
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 4,
+          children: [
+            Text('Nel $lastYear: $total',
+                style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+            if (controller.text.trim() != '$suggestion')
+              TextButton(
+                onPressed: () => controller.text = '$suggestion',
+                child: Text('Prova $suggestion',
+                    style: TextStyle(
+                        color: AppTheme.accentGreen,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 const _monthsIt = [

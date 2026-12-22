@@ -4,12 +4,15 @@ import 'package:calcetto_tracker/data/hive_boxes.dart';
 import 'package:calcetto_tracker/models/field_model.dart';
 import 'package:calcetto_tracker/models/match_model.dart';
 import 'package:calcetto_tracker/models/player_model.dart';
+import 'package:calcetto_tracker/screens/new_match_screen.dart';
 import 'package:calcetto_tracker/screens/vote_screen.dart';
 import 'package:calcetto_tracker/services/data_service.dart';
+import 'package:calcetto_tracker/widgets/team_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   late Directory tempDir;
@@ -88,7 +91,8 @@ void main() {
     for (var i = 0; i < 200 && button.evaluate().isNotEmpty; i++) {
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump();
+      // Con una durata, o l'animazione di chiusura non finirebbe mai.
+      await tester.pump(const Duration(milliseconds: 50));
     }
     await tester.pumpAndSettle();
     expect(button, findsNothing, reason: 'la schermata voti non si è chiusa');
@@ -165,5 +169,125 @@ void main() {
     expect(HiveBoxes.playersBox.get('p1')!.totalGoals, 2);
 
     await tearDownHive(tester);
+  });
+
+  group('annual goals', () {
+    Future<void> voteThreeGoals(WidgetTester tester) async {
+      final year = DateTime.now().year;
+      SharedPreferences.setMockInitialValues({
+        'main_player_id': 'p1',
+        'goal_${year}_matches': 40,
+        'goal_${year}_goals': 50,
+      });
+      final match = MatchModel(
+        id: 'm1',
+        date: DateTime(year, 1, 1),
+        teamA: ['p1'],
+        teamB: [],
+        scoreA: 3,
+        fieldLocation: '',
+        mvp: '',
+        hustlePlayer: '',
+      );
+      await tester.runAsync(() => dataService.addMatch(match));
+      await pumpVoteScreen(tester, match);
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(find.byIcon(Icons.add_rounded));
+        await tester.pump();
+      }
+      await save(tester);
+    }
+
+    testWidgets('saving votes says which goals moved', (tester) async {
+      await setUpHive(tester);
+      await voteThreeGoals(tester);
+
+      // La partita contava già prima dei voti: avanzano solo i gol.
+      expect(find.text('Gol: 3 di 50'), findsOneWidget);
+      expect(find.text('open'), findsOneWidget);
+
+      await tearDownHive(tester);
+    });
+
+    testWidgets('saving the same votes again says nothing', (tester) async {
+      await setUpHive(tester);
+      await voteThreeGoals(tester);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+      expect(find.byType(SnackBar), findsNothing);
+
+      await pumpVoteScreen(tester, HiveBoxes.matchesBox.get('m1')!);
+      await save(tester);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await tearDownHive(tester);
+    });
+
+    for (final vote in [true, false]) {
+      testWidgets(
+          'a new match gives one message, back home '
+          '(${vote ? 'voting' : 'skipping votes'})', (tester) async {
+        await setUpHive(tester);
+        await tester.runAsync(() => HiveBoxes.playersBox.put('p2',
+            PlayerModel(id: 'p2', name: 'Luca', role: 'D', icon: 'person')));
+        SharedPreferences.setMockInitialValues({
+          'main_player_id': 'p1',
+          'goal_${DateTime.now().year}_matches': 40,
+        });
+        await tester.pumpWidget(ChangeNotifierProvider<DataService>.value(
+          value: dataService,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const NewMatchScreen())),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ));
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        final teams = tester
+            .widgetList<TeamSelector>(
+                find.byType(TeamSelector, skipOffstage: false))
+            .toList();
+        teams[0].onToggle('p1', true);
+        teams[1].onToggle('p2', true);
+        await tester.pump();
+        await tester
+            .runAsync(() => tester.tap(find.text('SALVA E VOTA GIOCATORI')));
+        for (var i = 0;
+            i < 100 && find.byType(VoteScreen).evaluate().isEmpty;
+            i++) {
+          await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(VoteScreen), findsOneWidget);
+
+        if (vote) {
+          await save(tester);
+        } else {
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          // Il salvataggio è partito in runAsync: riprende solo lì.
+          await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 50)));
+          await tester.pumpAndSettle();
+        }
+
+        expect(find.text('open'), findsOneWidget);
+        expect(find.byType(NewMatchScreen), findsNothing);
+        expect(find.text('Partite: 1 di 40'), findsOneWidget);
+
+        await tearDownHive(tester);
+      });
+    }
   });
 }

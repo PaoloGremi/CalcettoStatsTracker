@@ -6,6 +6,7 @@ import '../core/util/date_formatters.dart';
 import '../models/match_model.dart';
 import '../models/player_model.dart';
 import '../services/data_service.dart';
+import '../widgets/goal_feedback.dart';
 import '../widgets/fifa_card.dart';
 import '../widgets/player_avatar.dart';
 import '../widgets/team_selector.dart';
@@ -425,13 +426,14 @@ class _NewMatchScreenState extends State<NewMatchScreen> {
                   );
                   await data.addMatch(match);
                   if (!mounted) return;
-                  Navigator.push(
-                    context, // ignore: use_build_context_synchronously
-                    MaterialPageRoute(builder: (_) => VoteScreen(match: match)),
-                  ).then((_) {
-                    // ignore: use_build_context_synchronously
-                    if (mounted) Navigator.pop(context);
-                  });
+                  // ignore: use_build_context_synchronously
+                  final navigator = Navigator.of(context);
+                  await navigator.push(MaterialPageRoute(
+                      builder: (_) =>
+                          VoteScreen(match: match, announceGoals: false)));
+                  if (mounted) navigator.pop();
+                  // Anche se i voti sono stati saltati la partita conta.
+                  announceMatchGoals(navigator, data, matchId: match.id);
                 }
               : null,
           style: ElevatedButton.styleFrom(

@@ -5,6 +5,7 @@ import 'package:calcetto_tracker/models/field_model.dart';
 import 'package:calcetto_tracker/models/match_model.dart';
 import 'package:calcetto_tracker/models/player_model.dart';
 import 'package:calcetto_tracker/screens/settings_screen.dart';
+import 'package:calcetto_tracker/services/annual_goals.dart';
 import 'package:calcetto_tracker/services/data_service.dart';
 import 'package:calcetto_tracker/theme/theme_controller.dart';
 import 'package:flutter/material.dart';
@@ -110,6 +111,7 @@ void main() {
       WidgetTester tester, {
       Size size = const Size(400, 2600),
       double textScale = 1.0,
+      List<DateTime> trainingDates = const [],
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1.0;
@@ -133,7 +135,10 @@ void main() {
                   onPressed: () => Navigator.push(
                       context,
                       MaterialPageRoute(
-                          builder: (_) => const SettingsScreen())),
+                          builder: (_) => SettingsScreen(
+                                today: DateTime(2026, 7, 2),
+                                trainingDates: trainingDates,
+                              ))),
                   child: const Text('open'),
                 ),
               ),
@@ -215,11 +220,28 @@ void main() {
     testWidgets('goals accept digits only and show the progress so far',
         (tester) async {
       await setUpData(tester);
-      await pump(tester);
+      // Una partita del 2025 non conta per il 2026.
+      await tester.runAsync(() => HiveBoxes.matchesBox.put(
+          'old',
+          MatchModel(
+              id: 'old',
+              date: DateTime(2025, 12, 31),
+              teamA: ['me'],
+              teamB: ['x'],
+              scoreA: 1,
+              goals: {'me': 1},
+              fieldLocation: '',
+              mvp: 'me',
+              hustlePlayer: '')));
+      await pump(tester, trainingDates: [
+        for (var d = 1; d <= 5; d++) DateTime(2026, 6, d),
+        DateTime(2025, 6, 1),
+      ]);
 
-      // partite 2, vittorie 1, gol 3, MVP 4
-      expect(find.text('FINORA'), findsNWidgets(4));
-      for (final value in ['2', '1', '3', '4']) {
+      // 2026: partite 2, vittorie 1, gol 3, MVP 0 (4 in carriera), allenamenti 5
+      expect(find.text('OBIETTIVI 2026'), findsOneWidget);
+      expect(find.text('FINORA'), findsNWidgets(5));
+      for (final value in ['2', '1', '3', '0', '5']) {
         expect(find.text(value), findsOneWidget);
       }
 
@@ -229,7 +251,40 @@ void main() {
       await settle(tester);
 
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getInt('goal_matches'), 50);
+      expect(prefs.getInt('goal_2026_matches'), 50);
+      expect((await AnnualGoalTargets.load(2026))[AnnualGoalKind.matches], 50);
+
+      await tearDownData(tester);
+    });
+
+    testWidgets('suggests a goal from last year, applied with a tap',
+        (tester) async {
+      await setUpData(tester);
+      await pump(tester, trainingDates: [
+        for (var d = 0; d < 41; d++) DateTime(2025, 6, 1 + d),
+      ]);
+
+      // Solo gli allenamenti hanno un 2025 con cui confrontarsi.
+      expect(find.textContaining('Nel 2025:'), findsOneWidget);
+      expect(find.text('Nel 2025: 41'), findsOneWidget);
+      await tester.tap(find.text('Prova 45'));
+      await tester.pump();
+      expect(
+          tester
+              .widget<TextField>(find.widgetWithText(TextField, 'ALLENAMENTI'))
+              .controller!
+              .text,
+          '45');
+      expect(find.text('Prova 45'), findsNothing);
+
+      await tearDownData(tester);
+    });
+
+    testWidgets('keeps the goals saved before they had a year', (tester) async {
+      await setUpData(tester, prefs: {'main_player_id': 'me', 'goal_wins': 33});
+      await pump(tester);
+
+      expect(find.widgetWithText(TextField, '33'), findsOneWidget);
 
       await tearDownData(tester);
     });

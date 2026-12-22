@@ -21,6 +21,11 @@ dart run build_runner build --delete-conflicting-outputs  # regenerate Hive adap
 - **`lib/features/trainings/`** — personal training log (running/walking/technical/mixed/swimming; walking has its own records and never counts toward run records — use `TrainingType.countsAsRun`; swimming records only a duration — use `hasDistance`/`hasDuration`/`hasTechnical`, never compare against a single type), also Clean Architecture. Unlike players it has **no link to `DataService`**: the repository writes straight to `HiveBoxes.trainingsBox`. Stats live in the pure `TrainingStats` class; `TrainingsController` is a get_it factory (the home screen owns one, shared with the + sheet and `TrainingsPage`).
 - **`lib/features/calendar/`** — calendar of matches + trainings (year picker, 12 months scrolled vertically, fixed day panel at the bottom), opened from the home player card. `ActivityCalendar` (pure) groups by day and keeps only the main player's matches; `ActivityCalendarPage` takes matches as a list (home wraps it in `Consumer<DataService>`) and reuses the home `TrainingsController`. Separate from the legacy match-only `CalendarMatchScreen` reached from history.
 
+## Annual goals
+- [`AnnualGoals`](lib/services/annual_goals.dart) (pure) is the only place that counts and compares annual goals; home, settings and the post-match message all use it. Only matches/trainings dated in the given year count, and MVPs come from the matches, never from the career `mvpCount`.
+- Targets are stored per year in SharedPreferences (`goal_<year>_<kind>`) via `AnnualGoalTargets`; the old keys without a year are read as 2026.
+- After saving a match call `announceMatchGoals`; after trainings, home compares the totals before/after the page it opened. Pass `today` in tests.
+
 ## Critical coupling: `PlayerRepositoryImpl` must delegate writes to `DataService`
 Mutations (`add`/`update`/`delete`) in [`PlayerRepositoryImpl`](lib/features/players/data/repositories/player_repository_impl.dart) call `DataService` instead of writing directly to the Hive box. `DataService` is the sole source of `notifyListeners()` for players — bypassing it silently breaks reactivity in un-migrated screens.
 

@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import '../core/network/openai_service.dart';
 import '../core/util/player_lookup.dart';
+import '../services/annual_goals.dart';
 import '../services/data_service.dart';
 import '../theme/app_theme.dart';
 import '../features/players/presentation/pages/players_page.dart';
@@ -15,6 +16,7 @@ import '../core/di/service_locator.dart';
 import '../features/calendar/presentation/activity_calendar_page.dart';
 import '../features/trainings/presentation/controllers/trainings_controller.dart';
 import '../features/trainings/presentation/pages/training_form_page.dart';
+import '../features/trainings/presentation/pages/trainings_page.dart';
 import '../features/trainings/presentation/widgets/home_trainings_card.dart';
 import 'match_promo_form_page.dart';
 import 'new_match_screen.dart';
@@ -24,6 +26,8 @@ import 'backup_screen.dart';
 import '../data/player_icons.dart';
 import 'settings_screen.dart';
 import '../widgets/add_action_menu.dart';
+import '../widgets/annual_goals_card.dart';
+import '../widgets/goal_feedback.dart';
 import 'fields_screen.dart';
 import '../services/player_stats_calculator.dart';
 
@@ -37,6 +41,9 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   AppSettings _settings = const AppSettings();
 
+  /// Traguardi di quest'anno e dell'anno scorso (per il riepilogo).
+  Map<AnnualGoalKind, int> _targets = const {}, _lastTargets = const {};
+
   /// Condiviso tra la card in home e il "Nuovo allenamento" del +, così la
   /// card si aggiorna dopo un salvataggio.
   final TrainingsController _trainings = getIt<TrainingsController>();
@@ -46,12 +53,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.initState();
     _loadSettings();
     _trainings.load();
+    _trainings.addListener(_onTrainingsChanged);
     WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _trainings.removeListener(_onTrainingsChanged);
     _trainings.dispose();
     super.dispose();
   }
@@ -60,7 +69,63 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// non deve restare a "ieri" o alla settimana precedente.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _trainings.load();
+    if (state != AppLifecycleState.resumed) return;
+    _trainings.load();
+    _loadSettings(); // gli obiettivi cambiano con l'anno
+  }
+
+  /// L'obiettivo Allenamenti sta nella scheda del giocatore.
+  void _onTrainingsChanged() {
+    if (mounted && !_trainings.isLoading) setState(() {});
+  }
+
+  List<DateTime> get _trainingDates =>
+      [for (final t in _trainings.trainings) t.date];
+
+  Map<AnnualGoalKind, int> _trainingTotals() => AnnualGoals.totals(
+      playerId: '',
+      matches: const [],
+      trainingDates: _trainingDates,
+      year: DateTime.now().year);
+
+  /// Esegue [open] (che può registrare allenamenti) e al ritorno mostra se
+  /// l'obiettivo è avanzato.
+  Future<void> _openTrainings(Future<void> Function() open) async {
+    // A lista non ancora caricata sembrerebbero tutti nuovi.
+    final before = _trainings.isLoading ? null : _trainingTotals();
+    await open();
+    if (before != null) _announceTrainings(before);
+  }
+
+  void _openTrainingsPage() => _openTrainings(
+        () => Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => TrainingsPage(controller: _trainings)),
+        ),
+      );
+
+  void _announceTrainings(Map<AnnualGoalKind, int> before) {
+    // Senza giocatore principale la home non mostra obiettivi.
+    if (!mounted || (_settings.mainPlayerId ?? '').isEmpty) return;
+    showGoalSteps(
+      Navigator.of(context),
+      AnnualGoals.steps(
+          before: before, after: _trainingTotals(), targets: _targets),
+    );
+  }
+
+  Future<void> _openSettings({bool showGoals = false}) async {
+    final updated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            SettingsScreen(trainingDates: _trainingDates, showGoals: showGoals),
+      ),
+    );
+    if (updated == true) _loadSettings();
+    // Da lì si arriva al backup: un import può aver aggiunto allenamenti.
+    if (mounted) _trainings.load();
   }
 
   /// Il + centrale: nuova partita o nuovo allenamento.
@@ -79,12 +144,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           context, MaterialPageRoute(builder: (_) => const NewMatchScreen()));
       if (mounted) setState(() {});
     } else {
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ChangeNotifierProvider<TrainingsController>.value(
-            value: _trainings,
-            child: const TrainingFormPage(),
+      await _openTrainings(
+        () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ChangeNotifierProvider<TrainingsController>.value(
+              value: _trainings,
+              child: const TrainingFormPage(),
+            ),
           ),
         ),
       );
@@ -93,15 +160,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// Calendario di partite e allenamenti. Il Consumer lo aggiorna quando
   /// una partita cambia (es. eliminata dal dettaglio).
-  void _openCalendar() => Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => Consumer<DataService>(
-            builder: (_, data, __) => ActivityCalendarPage(
-              matches: data.getAllMatches(),
-              trainings: _trainings,
-              playerId: _settings.mainPlayerId,
-              fieldLookup: data.getFieldById,
+  void _openCalendar() => _openTrainings(
+        () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => Consumer<DataService>(
+              builder: (_, data, __) => ActivityCalendarPage(
+                matches: data.getAllMatches(),
+                trainings: _trainings,
+                playerId: _settings.mainPlayerId,
+                fieldLookup: data.getFieldById,
+              ),
             ),
           ),
         ),
@@ -109,7 +178,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _loadSettings() async {
     final s = await AppSettings.load();
-    setState(() => _settings = s);
+    final year = DateTime.now().year;
+    final targets = await AnnualGoalTargets.load(year);
+    final lastTargets = await AnnualGoalTargets.load(year - 1);
+    if (!mounted) return;
+    setState(() {
+      _settings = s;
+      _targets = targets;
+      _lastTargets = lastTargets;
+    });
   }
 
   /// Costruisce il widget avatar da mostrare nello scudo FIFA.
@@ -187,11 +264,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             icon: Icon(Icons.settings_rounded,
                 color: AppTheme.textSecondary, size: 22),
             tooltip: 'Impostazioni',
-            onPressed: () async {
-              final updated = await Navigator.push<bool>(context,
-                  MaterialPageRoute(builder: (_) => const SettingsScreen()));
-              if (updated == true) _loadSettings();
-            },
+            onPressed: _openSettings,
           ),
           const SizedBox(width: 4),
         ],
@@ -243,7 +316,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           const SmartNewsTicker(),
 
           // ── Allenamenti ────────────────────────────────────────
-          HomeTrainingsCard(controller: _trainings),
+          HomeTrainingsCard(
+            controller: _trainings,
+            onTap: _openTrainingsPage,
+          ),
 
           // ── Info giocatore principale ─────────────────────────
           Expanded(
@@ -251,13 +327,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             child: mainPlayer == null
                 // Placeholder: nessun giocatore configurato
                 ? GestureDetector(
-                    onTap: () async {
-                      final updated = await Navigator.push<bool>(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const SettingsScreen()));
-                      if (updated == true) _loadSettings();
-                    },
+                    onTap: _openSettings,
                     child: Container(
                       color: AppTheme.surface,
                       alignment: Alignment.center,
@@ -291,13 +361,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     settings: _settings,
                     data: data,
                     onCalendarTap: _openCalendar,
-                    onSettingsTap: () async {
-                      final updated = await Navigator.push<bool>(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const SettingsScreen()));
-                      if (updated == true) _loadSettings();
-                    },
+                    onSetGoals: () => _openSettings(showGoals: true),
+                    trainingDates: _trainingDates,
+                    targets: _targets,
+                    lastTargets: _lastTargets,
                   ),
           ),
         ],
@@ -480,14 +547,19 @@ class _MainPlayerCard extends StatelessWidget {
   final dynamic player; // Player
   final AppSettings settings;
   final DataService data;
-  final VoidCallback onSettingsTap;
+  final VoidCallback onSetGoals;
+  final List<DateTime> trainingDates;
+  final Map<AnnualGoalKind, int> targets, lastTargets;
   final VoidCallback onCalendarTap;
 
   const _MainPlayerCard({
     required this.player,
     required this.settings,
     required this.data,
-    required this.onSettingsTap,
+    required this.onSetGoals,
+    required this.trainingDates,
+    required this.targets,
+    required this.lastTargets,
     required this.onCalendarTap,
   });
 
@@ -518,14 +590,15 @@ class _MainPlayerCard extends StatelessWidget {
     final avgVote = votesCount > 0 ? totalVotes / votesCount : 0.0;
     final winPct = gamesPlayed > 0 ? (wins / gamesPlayed * 100).round() : 0;
 
-    // Helper: conta i gol del giocatore
-    int countGoals(DataService d, String playerId) {
-      int total = 0;
-      for (final m in d.getAllMatches()) {
-        total += (m.goals[playerId] ?? 0);
-      }
-      return total;
-    }
+    AnnualGoals goalsAt(DateTime day, Map<AnnualGoalKind, int> targets) =>
+        AnnualGoals.compute(
+          playerId: player.id as String,
+          matches: matches,
+          trainingDates: trainingDates,
+          targets: targets,
+          today: day,
+        );
+    final today = DateTime.now();
 
     Color voteColor(double v) {
       if (v >= 8.0) return AppTheme.accentGreen;
@@ -652,6 +725,15 @@ class _MainPlayerCard extends StatelessWidget {
                 ],
               ),
 
+              // ── Obiettivi annuali ──────────────────────────────
+              const SizedBox(height: 14),
+              AnnualGoalsCard(
+                current: goalsAt(today, targets),
+                previous:
+                    goalsAt(DateTime(today.year - 1, 12, 31), lastTargets),
+                onSetGoals: onSetGoals,
+              ),
+
               // ── Badge premi ───────────────────────────────────
               if (player.mvpCount > 0 ||
                   player.hustleCount > 0 ||
@@ -677,58 +759,6 @@ class _MainPlayerCard extends StatelessWidget {
               const SizedBox(height: 10),
               Container(height: 1, color: AppTheme.border),
               const SizedBox(height: 10),
-
-              // ── Obiettivi annuali ──────────────────────────────
-              if (settings.goalMatches > 0 ||
-                  settings.goalWins > 0 ||
-                  settings.goalGoals > 0 ||
-                  settings.goalMvp > 0) ...[
-                Text(
-                  'OBIETTIVI ANNUALI',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 2,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                if (settings.goalMatches > 0)
-                  _GoalProgressRow(
-                    icon: Icons.sports_soccer_rounded,
-                    label: 'PARTITE',
-                    current: gamesPlayed,
-                    target: settings.goalMatches,
-                    color: AppTheme.accentBlue,
-                  ),
-                if (settings.goalWins > 0)
-                  _GoalProgressRow(
-                    icon: Icons.emoji_events_rounded,
-                    label: 'VITTORIE',
-                    current: wins,
-                    target: settings.goalWins,
-                    color: AppTheme.accentGold,
-                  ),
-                if (settings.goalGoals > 0)
-                  _GoalProgressRow(
-                    icon: Icons.sports_score_rounded,
-                    label: 'GOL',
-                    current: countGoals(data, player.id as String),
-                    target: settings.goalGoals,
-                    color: AppTheme.accentGreen,
-                  ),
-                if (settings.goalMvp > 0)
-                  _GoalProgressRow(
-                    icon: Icons.workspace_premium_rounded,
-                    label: 'MVP',
-                    current: player.mvpCount as int,
-                    target: settings.goalMvp,
-                    color: AppTheme.accentOrange,
-                  ),
-                const SizedBox(height: 10),
-                Container(height: 1, color: AppTheme.border),
-                const SizedBox(height: 10),
-              ],
 
               // ── Info anagrafiche ──────────────────────────────
               if (settings.birthDate.isNotEmpty ||
@@ -824,74 +854,6 @@ class _AwardPill extends StatelessWidget {
           ],
         ),
       );
-}
-
-// ─────────────────────────────────────────────────────────────
-// Barra progresso obiettivo annuale
-// ─────────────────────────────────────────────────────────────
-class _GoalProgressRow extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final int current, target;
-  final Color color;
-
-  const _GoalProgressRow({
-    required this.icon,
-    required this.label,
-    required this.current,
-    required this.target,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final pct = (current / target).clamp(0.0, 1.0);
-    final done = current >= target;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: color, size: 13),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 9,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.5,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                done ? '✓ $target/$target' : '$current/$target',
-                style: TextStyle(
-                  color: done ? AppTheme.accentGreen : AppTheme.textPrimary,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: pct,
-              minHeight: 5,
-              backgroundColor: color.withValues(alpha: 0.12),
-              valueColor: AlwaysStoppedAnimation<Color>(
-                done ? AppTheme.accentGreen : color,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _FutCard extends StatelessWidget {

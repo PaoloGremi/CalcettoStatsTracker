@@ -22,9 +22,16 @@ String homeTrainingSummary(Training t, DateTime today) {
 /// home: lo stesso usato dal + per un nuovo allenamento, così la card si
 /// aggiorna da sola dopo un salvataggio.
 class HomeTrainingsCard extends StatelessWidget {
-  const HomeTrainingsCard({super.key, required this.controller});
+  const HomeTrainingsCard({
+    super.key,
+    required this.controller,
+    this.onTap,
+  });
 
   final TrainingsController controller;
+
+  /// Sostituisce l'apertura della pagina degli allenamenti.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -38,11 +45,13 @@ class HomeTrainingsCard extends StatelessWidget {
         return Material(
           color: AppTheme.surface,
           child: InkWell(
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                  builder: (_) => TrainingsPage(controller: controller)),
-            ),
+            onTap: onTap ??
+                () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) =>
+                              TrainingsPage(controller: controller)),
+                    ),
             child: Container(
               height: 56,
               padding: const EdgeInsets.symmetric(horizontal: 16),
