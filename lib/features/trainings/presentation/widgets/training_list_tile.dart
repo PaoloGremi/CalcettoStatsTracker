@@ -44,6 +44,30 @@ String trainingDetails(Training t) {
   return parts.join(' · ');
 }
 
+/// Dati facoltativi di una corsa o camminata, solo quelli inseriti:
+/// `fatica 6 · Sterrato · km migliore 4:48 · 148 bpm · +85 m`.
+String trainingExtras(Training t) {
+  final d = t.details;
+  final fastest = t.fastestKmSeconds;
+  return [
+    if (d.effort != null) 'fatica ${d.effort}',
+    if (d.kind != null) d.kind!.label,
+    if (d.surface != null) d.surface!.label,
+    if (fastest != null) 'km migliore ${formatPace(fastest.toDouble())}',
+    if (d.avgHeartRate != null)
+      '${d.avgHeartRate} bpm'
+    else if (d.maxHeartRate != null)
+      'max ${d.maxHeartRate} bpm',
+    if ((d.elevationMeters ?? 0) > 0) '+${d.elevationMeters} m',
+    if (d.calories != null) '${d.calories} kcal',
+    if (d.cadence != null) '${d.cadence} passi/min',
+    if (d.steps != null) '${d.steps} passi',
+  ]
+      // Un numero non va a capo staccato dalla sua unità.
+      .map((part) => part.replaceAll(' ', '\u00A0'))
+      .join(' · ');
+}
+
 /// Riga dello storico allenamenti.
 class TrainingListTile extends StatelessWidget {
   const TrainingListTile({
@@ -60,6 +84,7 @@ class TrainingListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = trainingTypeColor(training.type);
+    final extras = trainingExtras(training);
     return Card(
       color: AppTheme.surface,
       elevation: 0,
@@ -79,8 +104,20 @@ class TrainingListTile extends StatelessWidget {
           style: TextStyle(
               color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
         ),
-        subtitle: Text(trainingDetails(training),
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(trainingDetails(training),
+                style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+            if (extras.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(extras,
+                    style:
+                        TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+              ),
+          ],
+        ),
         trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
       ),
     );

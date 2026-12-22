@@ -16,6 +16,8 @@ String? validateTraining(Training t, {required DateTime today}) {
           ? 'Inserisci un tempo maggiore di zero'
           : 'Inserisci un tempo di corsa maggiore di zero';
     }
+    final error = _validateDetails(t.details, km);
+    if (error != null) return error;
   }
   if (t.type.hasDuration && (t.durationMinutes ?? 0) <= 0) {
     return 'Inserisci una durata maggiore di zero';
@@ -23,5 +25,33 @@ String? validateTraining(Training t, {required DateTime today}) {
   if (t.type.hasTechnical && t.categories.isEmpty) {
     return 'Scegli almeno una categoria tecnica';
   }
+  return null;
+}
+
+String? _validateDetails(RunDetails d, double km) {
+  if (d.kmPaces.isNotEmpty &&
+      (d.kmPaces.length != stretchLengths(km).length ||
+          d.kmPaces.any((p) => p <= 0))) {
+    return 'I passi per chilometro non corrispondono alla distanza';
+  }
+  bool out(int? value, ({int min, int max}) range) =>
+      value != null && (value < range.min || value > range.max);
+
+  if (out(d.effort, RunLimits.effort)) return 'Fatica non valida';
+  if (out(d.avgHeartRate, RunLimits.heartRate) ||
+      out(d.maxHeartRate, RunLimits.heartRate)) {
+    return 'Battito non valido';
+  }
+  if (d.avgHeartRate != null &&
+      d.maxHeartRate != null &&
+      d.maxHeartRate! < d.avgHeartRate!) {
+    return 'Il battito massimo è più basso del medio';
+  }
+  if (out(d.elevationMeters, RunLimits.elevation)) {
+    return 'Dislivello non valido';
+  }
+  if (out(d.calories, RunLimits.calories)) return 'Calorie non valide';
+  if (out(d.cadence, RunLimits.cadence)) return 'Cadenza non valida';
+  if (out(d.steps, RunLimits.steps)) return 'Numero di passi non valido';
   return null;
 }

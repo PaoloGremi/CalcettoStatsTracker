@@ -8,6 +8,14 @@ class PacePoint {
   final double secondsPerKm;
 }
 
+/// Un punto del grafico del battito.
+class HeartRatePoint {
+  const HeartRatePoint(this.date, this.bpm);
+
+  final DateTime date;
+  final int bpm;
+}
+
 /// Statistiche degli allenamenti, calcolate in Dart puro (niente Hive, niente
 /// UI). Liste vuote producono null / zero, mai eccezioni.
 ///
@@ -33,8 +41,8 @@ class TrainingStats {
       DateTime.utc(monday.year, monday.month, monday.day - 7);
 
   /// Corse e misti con passo valido: solo questi entrano nei record corsa.
-  Iterable<Training> get _runs => _trainings
-      .where((t) => t.type.countsAsRun && t.paceSecondsPerKm != null);
+  Iterable<Training> get _runs =>
+      _trainings.where((t) => t.type.countsAsRun && t.paceSecondsPerKm != null);
 
   Iterable<Training> get _walks => _trainings.where(
       (t) => t.type == TrainingType.walking && t.paceSecondsPerKm != null);
@@ -62,6 +70,35 @@ class TrainingStats {
     }
     return longest;
   }
+
+  static int? _fastestKm(Iterable<Training> items) => items
+      .map((t) => t.fastestKmSeconds)
+      .nonNulls
+      .fold(null, (best, s) => best == null || s < best ? s : best);
+
+  static int? _highestClimb(Iterable<Training> items) => items
+      .map((t) => t.details.elevationMeters)
+      .nonNulls
+      .where((m) => m > 0)
+      .fold(null, (best, m) => best == null || m > best ? m : best);
+
+  static List<HeartRatePoint> _heartRatesOf(Iterable<Training> items) => [
+        for (final t in items)
+          if (t.details.avgHeartRate != null)
+            HeartRatePoint(DateTime(t.date.year, t.date.month, t.date.day),
+                t.details.avgHeartRate!),
+      ]..sort((a, b) => a.date.compareTo(b.date));
+
+  /// Chilometro più veloce, tra le uscite registrate km per km.
+  int? get fastestRunKmSeconds => _fastestKm(_runs);
+  int? get fastestWalkKmSeconds => _fastestKm(_walks);
+
+  /// Dislivello maggiore in metri.
+  int? get highestRunClimb => _highestClimb(_runs);
+  int? get highestWalkClimb => _highestClimb(_walks);
+
+  List<HeartRatePoint> get runHeartRates => _heartRatesOf(_runs);
+  List<HeartRatePoint> get walkHeartRates => _heartRatesOf(_walks);
 
   late final Set<DateTime> _activeMondays =
       _trainings.map((t) => _monday(_utcDay(t.date))).toSet();

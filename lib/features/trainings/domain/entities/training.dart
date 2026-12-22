@@ -1,3 +1,7 @@
+import 'run_details.dart';
+
+export 'run_details.dart';
+
 /// Tipo di allenamento individuale.
 enum TrainingType {
   running('Corsa'),
@@ -57,6 +61,9 @@ class Training {
   final Set<TechnicalCategory> categories;
   final String? notes;
 
+  /// Dati facoltativi della parte di corsa o camminata.
+  final RunDetails details;
+
   const Training({
     required this.id,
     required this.date,
@@ -66,6 +73,7 @@ class Training {
     this.runSeconds,
     this.categories = const {},
     this.notes,
+    this.details = const RunDetails(),
   });
 
   /// Passo medio in secondi al km, null se manca la parte di corsa.
@@ -75,6 +83,19 @@ class Training {
     return secs / km;
   }
 
+  /// Passo del chilometro più veloce. Conta solo i chilometri interi; null se
+  /// l'uscita non è stata registrata chilometro per chilometro.
+  int? get fastestKmSeconds {
+    final lengths = stretchLengths(distanceKm ?? 0);
+    if (details.kmPaces.length != lengths.length) return null;
+    int? best;
+    for (var i = 0; i < lengths.length; i++) {
+      final pace = details.kmPaces[i];
+      if (lengths[i] == 1 && (best == null || pace < best)) best = pace;
+    }
+    return best;
+  }
+
   /// Durata complessiva: nella sola corsa coincide col tempo di corsa.
   int get totalMinutes => type.hasDuration
       ? durationMinutes ?? 0
@@ -82,7 +103,7 @@ class Training {
 
   /// Copia pronta da salvare: data senza orario, campi non pertinenti al
   /// tipo azzerati (es. un misto diventato corsa perde le categorie), note
-  /// vuote → null.
+  /// vuote → null. Con i passi per chilometro il tempo è la loro somma.
   Training normalized() {
     final trimmed = notes?.trim();
     return Training(
@@ -91,11 +112,29 @@ class Training {
       type: type,
       durationMinutes: type.hasDuration ? durationMinutes : null,
       distanceKm: type.hasDistance ? distanceKm : null,
-      runSeconds: type.hasDistance ? runSeconds : null,
+      runSeconds: !type.hasDistance
+          ? null
+          : details.kmPaces.isEmpty
+              ? runSeconds
+              : totalSecondsOf(details.kmPaces, distanceKm ?? 0),
       categories: type.hasTechnical ? categories : const {},
       notes: (trimmed == null || trimmed.isEmpty) ? null : trimmed,
+      details: type.hasDistance ? _relevantDetails() : const RunDetails(),
     );
   }
+
+  RunDetails _relevantDetails() => RunDetails(
+        kmPaces: details.kmPaces,
+        effort: details.effort,
+        surface: details.surface,
+        kind: type.countsAsRun ? details.kind : null,
+        avgHeartRate: details.avgHeartRate,
+        maxHeartRate: details.maxHeartRate,
+        elevationMeters: details.elevationMeters,
+        calories: details.calories,
+        cadence: type.countsAsRun ? details.cadence : null,
+        steps: type == TrainingType.walking ? details.steps : null,
+      );
 
   Training copyWith({
     DateTime? date,
@@ -105,6 +144,7 @@ class Training {
     int? runSeconds,
     Set<TechnicalCategory>? categories,
     String? notes,
+    RunDetails? details,
   }) {
     return Training(
       id: id,
@@ -115,6 +155,7 @@ class Training {
       runSeconds: runSeconds ?? this.runSeconds,
       categories: categories ?? this.categories,
       notes: notes ?? this.notes,
+      details: details ?? this.details,
     );
   }
 }

@@ -116,8 +116,7 @@ void main() {
   testWidgets('history row for a walk', (tester) async {
     await pump(tester, [_walk]);
 
-    await tester.scrollUntilVisible(
-        find.text('4 km · 46:00 · 11:30/km'), 200,
+    await tester.scrollUntilVisible(find.text('4 km · 46:00 · 11:30/km'), 200,
         scrollable: _listScrollable);
     expect(find.text('Ieri · Camminata'), findsNothing); // 22 ott, non ieri
     expect(find.text('4 km · 46:00 · 11:30/km'), findsOneWidget);
@@ -129,8 +128,8 @@ void main() {
     await tester.scrollUntilVisible(
         find.text('5,2 km · 25:30 · 4:54/km · 60 min · Tiri'), 200,
         scrollable: _listScrollable);
-    expect(find.text('5,2 km · 25:30 · 4:54/km · 60 min · Tiri'),
-        findsOneWidget);
+    expect(
+        find.text('5,2 km · 25:30 · 4:54/km · 60 min · Tiri'), findsOneWidget);
   });
 
   testWidgets('renders in light theme without exceptions', (tester) async {
@@ -139,5 +138,46 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Allenamenti'), findsOneWidget);
+  });
+
+  testWidgets('shows optional data in history, records and chart',
+      (tester) async {
+    Training run(String id, int day, RunDetails details) => Training(
+        id: id,
+        date: DateTime(2026, 10, day),
+        type: TrainingType.running,
+        distanceKm: 2,
+        runSeconds: 600,
+        details: details);
+    when(() => getAll()).thenAnswer((_) async => Result.success([
+          run(
+              'a',
+              20,
+              const RunDetails(
+                  kmPaces: [310, 290],
+                  effort: 6,
+                  surface: RunSurface.trail,
+                  avgHeartRate: 148,
+                  elevationMeters: 85)),
+          run('b', 18, const RunDetails(avgHeartRate: 152)),
+        ]));
+    tester.view.physicalSize = const Size(400, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester
+        .pumpWidget(MaterialApp(home: TrainingsPage(controller: controller)));
+    await tester.pumpAndSettle();
+
+    expect(
+        find.text('fatica\u00A06 · Sterrato · km\u00A0migliore\u00A04:50 · '
+            '148\u00A0bpm · +85\u00A0m'),
+        findsOneWidget);
+    expect(find.text('4:50/km'), findsOneWidget);
+    expect(find.text('+85 m'), findsOneWidget);
+
+    await tester.tap(find.text('Battito'));
+    await tester.pumpAndSettle();
+    expect(find.text('Battito medio (bpm)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

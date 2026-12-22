@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class MockGetAllTrainings extends Mock implements GetAllTrainings {}
 
@@ -33,6 +34,32 @@ const _distance = Key('distance_field');
 const _duration = Key('duration_field');
 const _saveButton = Key('save_button');
 
+/// Scrive nelle caselle km e m; [km] come `5` o `5,2`.
+Future<void> _enterDistance(WidgetTester tester, String km) async {
+  final parts = km.split(',');
+  await tester.enterText(find.byKey(const Key('km_field')), parts[0]);
+  await tester.enterText(find.byKey(const Key('m_field')),
+      parts.length > 1 ? parts[1].padRight(3, '0') : '');
+}
+
+/// Scrive nelle caselle minuti e secondi.
+Future<void> _enterTime(WidgetTester tester, String minutes,
+    [String seconds = '']) async {
+  await tester.enterText(find.byKey(const Key('min_field')), minutes);
+  await tester.enterText(find.byKey(const Key('s_field')), seconds);
+}
+
+String _box(WidgetTester tester, String key) => tester
+    .widget<TextField>(find.descendant(
+        of: find.byKey(Key(key)), matching: find.byType(TextField)))
+    .controller!
+    .text;
+
+/// Contenuto delle caselle del tempo, `h:min:s`.
+String _time(WidgetTester tester) => [
+      for (final k in ['h', 'min', 's']) _box(tester, '${k}_field')
+    ].join(':');
+
 void main() {
   late MockGetAllTrainings getAll;
   late MockSaveTraining save;
@@ -45,6 +72,7 @@ void main() {
   });
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     getAll = MockGetAllTrainings();
     save = MockSaveTraining();
     delete = MockDeleteTraining();
@@ -101,8 +129,8 @@ void main() {
     await pump(tester);
     await tester.tap(find.text('Camminata'));
     await tester.pump();
-    await tester.enterText(find.byKey(_runTime), '46:00');
-    await tester.enterText(find.byKey(_distance), '4');
+    await _enterTime(tester, '46');
+    await _enterDistance(tester, '4');
     await tester.ensureVisible(find.byKey(_saveButton));
     await tester.tap(find.byKey(_saveButton));
     await tester.pump();
@@ -163,24 +191,27 @@ void main() {
     expect(find.text('Forza'), findsOneWidget);
   });
 
-  testWidgets('unparseable time shows an error and does not save',
-      (tester) async {
+  testWidgets('missing distance and time say what to write', (tester) async {
     await pump(tester);
-    await tester.enterText(find.byKey(_runTime), 'abc');
-    await tester.enterText(find.byKey(_distance), '5');
     await tester.ensureVisible(find.byKey(_saveButton));
     await tester.tap(find.byKey(_saveButton));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    expect(find.text('Formato tempo non valido'), findsOneWidget);
+    expect(find.text('Scrivi la distanza'), findsOneWidget);
+    expect(find.text('Scrivi il tempo'), findsOneWidget);
     verifyNever(() => save(any()));
+
+    // Il messaggio sparisce appena si corregge.
+    await _enterDistance(tester, '5');
+    await tester.pump();
+    expect(find.text('Scrivi la distanza'), findsNothing);
   });
 
   testWidgets('saves the parsed values', (tester) async {
     when(() => save(any())).thenAnswer((_) async => Result.success(_mixed));
     await pump(tester);
-    await tester.enterText(find.byKey(_runTime), '25:30');
-    await tester.enterText(find.byKey(_distance), '5,2');
+    await _enterTime(tester, '25', '30');
+    await _enterDistance(tester, '5,2');
     await tester.ensureVisible(find.byKey(_saveButton));
     await tester.tap(find.byKey(_saveButton));
     await tester.pump();
@@ -203,7 +234,8 @@ void main() {
     await tester.tap(find.byKey(_saveButton));
     await tester.pump();
 
-    expect(find.descendant(
+    expect(
+        find.descendant(
             of: find.byType(SnackBar),
             matching: find.text('Scegli almeno una categoria tecnica')),
         findsOneWidget);
@@ -214,8 +246,8 @@ void main() {
     when(() => delete(any())).thenAnswer((_) async => Result.success(null));
     await pump(tester, initial: _mixed);
 
-    expect(find.text('25:30'), findsOneWidget);
-    expect(find.text('5,2'), findsOneWidget);
+    expect(_time(tester), ':25:30');
+    expect((_box(tester, 'km_field'), _box(tester, 'm_field')), ('5', '200'));
     expect(find.text('60'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Elimina'));
@@ -225,5 +257,304 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Elimina'));
     await tester.pumpAndSettle();
     verify(() => delete('m')).called(1);
+  });
+
+  group('pace and optional data', () {
+    Slider slider(WidgetTester tester, String key) => tester.widget<Slider>(find
+        .descendant(of: find.byKey(Key(key)), matching: find.byType(Slider)));
+
+    Future<void> move(WidgetTester tester, String key, int pace) async {
+      slider(tester, key).onChanged!(pace.toDouble());
+      await tester.pump();
+    }
+
+    Future<void> tapOn(WidgetTester tester, Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    Future<Training> saveForm(WidgetTester tester) async {
+      when(() => save(any())).thenAnswer((_) async => Result.success(_mixed));
+      await tapOn(tester, find.byKey(_saveButton));
+      return verify(() => save(captureAny())).captured.single as Training;
+    }
+
+    testWidgets('typing the time moves the pace', (tester) async {
+      await pump(tester);
+      expect(find.text('—'), findsOneWidget);
+      await _enterDistance(tester, '5');
+      await _enterTime(tester, '25', '30');
+      await tester.pump();
+
+      expect(find.text('5:06/km'), findsOneWidget);
+      expect(slider(tester, 'average_pace').value, 306);
+    });
+
+    testWidgets('moving the pace fills the time and follows the distance',
+        (tester) async {
+      await pump(tester);
+      // Il passo si può scegliere anche prima della distanza.
+      await move(tester, 'average_pace', 300);
+      expect(_time(tester), '::');
+      await _enterDistance(tester, '5');
+      await tester.pump();
+      expect(_time(tester), ':25:');
+      await _enterDistance(tester, '10');
+      await tester.pump();
+      expect(_time(tester), ':50:');
+
+      await tapOn(tester, find.byTooltip('Passo medio: 1 secondo in più'));
+      expect(_time(tester), ':50:10');
+
+      // Un tempo scritto a mano torna a comandare.
+      await _enterTime(tester, '45');
+      await _enterDistance(tester, '9');
+      await tester.pump();
+      expect(_time(tester), ':45:');
+      expect(find.text('5:00/km'), findsOneWidget);
+    });
+
+    testWidgets('a pace outside the slider is kept as typed', (tester) async {
+      await pump(tester);
+      await _enterDistance(tester, '1');
+      await _enterTime(tester, '2', '30');
+      await tester.pump();
+
+      expect(find.text('2:30/km'), findsOneWidget);
+      expect(slider(tester, 'average_pace').value, 180);
+      expect((await saveForm(tester)).runSeconds, 150);
+    });
+
+    testWidgets('km by km: one slider per stretch, time is the sum',
+        (tester) async {
+      await pump(tester);
+      expect(
+          tester
+              .widget<SwitchListTile>(find.byKey(const Key('by_km_switch')))
+              .onChanged,
+          isNull,
+          reason: 'serve prima la distanza');
+      await _enterDistance(tester, '2,5');
+      await move(tester, 'average_pace', 300);
+      await tapOn(tester, find.byKey(const Key('by_km_switch')));
+
+      expect(find.text('Km 1'), findsOneWidget);
+      expect(find.text('Km 2'), findsOneWidget);
+      expect(find.text('Ultimi 500 m'), findsOneWidget);
+      expect(_time(tester), ':12:30');
+
+      await move(tester, 'km_pace_1', 280);
+      expect(_time(tester), ':12:10');
+
+      // Un km in più parte dalla media, quelli corretti restano.
+      await _enterDistance(tester, '4');
+      await tester.pump();
+      expect(slider(tester, 'km_pace_1').value, 280);
+      expect(slider(tester, 'km_pace_3').value, closeTo(293, 1));
+      await _enterDistance(tester, '2');
+      await tester.pump();
+      expect(find.byKey(const Key('km_pace_2')), findsNothing);
+
+      final saved = await saveForm(tester);
+      expect(saved.details.kmPaces, [300, 280]);
+      expect(saved.runSeconds, 580);
+    });
+
+    testWidgets('switching km by km off keeps the time', (tester) async {
+      await pump(tester,
+          initial: _mixed.copyWith(
+              distanceKm: 2,
+              runSeconds: 610,
+              details: const RunDetails(kmPaces: [300, 310])));
+      expect(find.byKey(const Key('km_pace_1')), findsOneWidget);
+      await tapOn(tester, find.byKey(const Key('by_km_switch')));
+
+      expect(find.byKey(const Key('km_pace_1')), findsNothing);
+      final saved = await saveForm(tester);
+      expect(saved.runSeconds, 610);
+      expect(saved.details.kmPaces, isEmpty);
+    });
+
+    testWidgets('saves feelings and tracker data, then reopens the section',
+        (tester) async {
+      await pump(tester);
+      expect(find.text('Battito medio'), findsNothing);
+      await _enterDistance(tester, '5');
+      await _enterTime(tester, '25');
+      tester
+          .widget<Slider>(find.byKey(const Key('effort_slider')))
+          .onChanged!(7);
+      await tester.pump();
+      expect(find.text('7 · Dura'), findsOneWidget);
+      await tapOn(tester, find.text('Pista'));
+      await tapOn(tester, find.text('Gara'));
+      await tapOn(tester, find.text('Gara')); // ci ripensa
+      await tapOn(tester, find.byKey(const Key('tracker_header')));
+      await tester.enterText(find.byKey(const Key('avg_hr_field')), '148');
+      await tester.enterText(find.byKey(const Key('elevation_field')), '85');
+
+      final d = (await saveForm(tester)).details;
+      expect((d.effort, d.surface, d.kind), (7, RunSurface.track, null));
+      expect((d.avgHeartRate, d.elevationMeters, d.calories), (148, 85, null));
+
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Battito medio'), findsOneWidget);
+    });
+
+    testWidgets('walking has steps instead of cadence and kind',
+        (tester) async {
+      await pump(tester);
+      await tapOn(tester, find.text('Camminata'));
+      await tapOn(tester, find.byKey(const Key('tracker_header')));
+
+      expect(find.text('Passi totali'), findsOneWidget);
+      expect(find.text('Cadenza'), findsNothing);
+      expect(find.text('Tipo di corsa'), findsNothing);
+      expect(slider(tester, 'average_pace').max, 1200);
+    });
+
+    testWidgets('an error in the closed section opens it', (tester) async {
+      await pump(tester);
+      await _enterDistance(tester, '5');
+      await _enterTime(tester, '25');
+      await tapOn(tester, find.byKey(const Key('tracker_header')));
+      await tester.enterText(find.byKey(const Key('avg_hr_field')), '150');
+      await tester.enterText(find.byKey(const Key('max_hr_field')), '120');
+      await tapOn(tester, find.byKey(const Key('tracker_header')));
+      await tapOn(tester, find.byKey(_saveButton));
+
+      expect(find.text('Più basso del medio').hitTestable(), findsOneWidget);
+      verifyNever(() => save(any()));
+    });
+
+    testWidgets('a missing distance is scrolled into view', (tester) async {
+      tester.view.physicalSize = const Size(400, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester);
+      await tapOn(tester, find.byKey(_saveButton));
+
+      expect(find.text('Scrivi la distanza').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('everything open fits at 320 px with text scale 2',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pump(tester,
+          initial: _mixed.copyWith(
+              details: const RunDetails(
+                  kmPaces: [300, 300, 300, 300, 300, 300],
+                  effort: 2,
+                  avgHeartRate: 150)));
+      expect(find.text('Battito medio'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('unit boxes', () {
+    testWidgets('confirm in words what was written', (tester) async {
+      await pump(tester);
+      await _enterDistance(tester, '5,205');
+      await _enterTime(tester, '25', '30');
+      await tester.pump();
+      expect(find.text('5,205 km in 25 min 30 s'), findsOneWidget);
+    });
+
+    testWidgets('accept only digits', (tester) async {
+      await pump(tester);
+      await tester.enterText(find.byKey(const Key('km_field')), '5,2');
+      await tester.enterText(find.byKey(const Key('min_field')), '2:5');
+      expect(_box(tester, 'km_field'), '52');
+      expect(_box(tester, 'min_field'), '25');
+    });
+
+    testWidgets('two digits of minutes move on to the seconds', (tester) async {
+      await pump(tester);
+      bool focused(String key) => tester
+          .widget<EditableText>(find.descendant(
+              of: find.byKey(Key(key)), matching: find.byType(EditableText)))
+          .focusNode
+          .hasFocus;
+
+      await tester.enterText(find.byKey(const Key('min_field')), '2');
+      await tester.pump();
+      expect(focused('min_field'), isTrue);
+      await tester.enterText(find.byKey(const Key('min_field')), '25');
+      await tester.pump();
+      expect(focused('s_field'), isTrue);
+    });
+
+    testWidgets('90 minutes become 1 h 30 min on leaving the box',
+        (tester) async {
+      when(() => save(any())).thenAnswer((_) async => Result.success(_mixed));
+      await pump(tester);
+      await _enterDistance(tester, '15');
+      await tester.enterText(find.byKey(const Key('min_field')), '90');
+      await tester.pump();
+      expect(_time(tester), '1:30:');
+      expect(find.text('15 km in 1 h 30 min'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(_saveButton));
+      await tester.tap(find.byKey(_saveButton));
+      await tester.pump();
+      final saved =
+          verify(() => save(captureAny())).captured.single as Training;
+      expect(saved.runSeconds, 5400);
+    });
+
+    testWidgets('seconds over 59 are flagged while typing', (tester) async {
+      await pump(tester);
+      await _enterDistance(tester, '5');
+      await _enterTime(tester, '25', '75');
+      await tester.pump();
+      expect(find.text('I secondi vanno da 0 a 59'), findsOneWidget);
+      expect(_time(tester), ':25:75', reason: 'le cifre non cambiano da sole');
+
+      await tester.ensureVisible(find.byKey(_saveButton));
+      await tester.tap(find.byKey(_saveButton));
+      await tester.pumpAndSettle();
+      verifyNever(() => save(any()));
+
+      await tester.enterText(find.byKey(const Key('s_field')), '7');
+      await tester.pump();
+      expect(find.text('I secondi vanno da 0 a 59'), findsNothing);
+    });
+
+    testWidgets('only editing the notes keeps an exact old distance',
+        (tester) async {
+      when(() => save(any())).thenAnswer((_) async => Result.success(_mixed));
+      await pump(tester, initial: _mixed.copyWith(distanceKm: 21.0975));
+      expect(_box(tester, 'm_field'), '98');
+      await tester.ensureVisible(find.byKey(_saveButton));
+      await tester.tap(find.byKey(_saveButton));
+      await tester.pump();
+      final saved =
+          verify(() => save(captureAny())).captured.single as Training;
+      expect(saved.distanceKm, 21.0975);
+    });
+
+    testWidgets('each box is named for screen readers', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pump(tester);
+      for (final label in [
+        'Distanza, chilometri',
+        'Distanza, metri',
+        'Tempo di corsa, ore',
+        'Tempo di corsa, minuti',
+        'Tempo di corsa, secondi',
+      ]) {
+        final node = tester.getSemantics(find.bySemanticsLabel(RegExp(label)));
+        expect(node.flagsCollection.isTextField, isTrue, reason: label);
+      }
+      handle.dispose();
+    });
   });
 }

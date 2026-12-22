@@ -78,8 +78,8 @@ class _TrainingsPageState extends State<TrainingsPage> {
             }
             if (c.error != null && c.trainings.isEmpty) {
               return Center(
-                child: Text(c.error!,
-                    style: TextStyle(color: AppTheme.accentRed)),
+                child:
+                    Text(c.error!, style: TextStyle(color: AppTheme.accentRed)),
               );
             }
             if (c.trainings.isEmpty) return _EmptyState(onAdd: _openForm);
@@ -89,7 +89,10 @@ class _TrainingsPageState extends State<TrainingsPage> {
               children: [
                 TrainingRecordsCard(stats: stats),
                 const SizedBox(height: 12),
-                PaceChartCard(points: stats.pacePoints),
+                PaceChartCard(
+                  points: stats.pacePoints,
+                  heartRates: stats.runHeartRates,
+                ),
                 // Sezione camminata: solo se ce n'è almeno una.
                 if (stats.longestWalkKm != null) ...[
                   _sectionTitle('Camminata'),
@@ -97,6 +100,7 @@ class _TrainingsPageState extends State<TrainingsPage> {
                   const SizedBox(height: 12),
                   PaceChartCard(
                     points: stats.walkPacePoints,
+                    heartRates: stats.walkHeartRates,
                     title: 'Passo camminata (min/km)',
                     emptyMessage:
                         'Servono almeno 2 camminate per vedere l\'andamento',

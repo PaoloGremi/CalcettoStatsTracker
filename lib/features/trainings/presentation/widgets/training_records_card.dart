@@ -21,23 +21,31 @@ class TrainingRecordsCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppTheme.border),
       ),
-      child: Row(
+      child: Column(
         children: [
-          _Record(
-            label: 'Passo migliore',
-            value: pace == null ? '—' : '${formatPace(pace)}/km',
-            color: AppTheme.accentBlue,
+          Row(
+            children: [
+              _Record(
+                label: 'Passo migliore',
+                value: pace == null ? '—' : '${formatPace(pace)}/km',
+                color: AppTheme.accentBlue,
+              ),
+              _Record(
+                label: 'Corsa più lunga',
+                value: longest == null ? '—' : '${formatKm(longest)} km',
+                color: AppTheme.accentGreen,
+              ),
+              _Record(
+                label: 'Serie settimane',
+                value: '${stats.currentWeekStreak}',
+                caption: 'record ${stats.bestWeekStreak}',
+                color: AppTheme.accentGold,
+              ),
+            ],
           ),
-          _Record(
-            label: 'Corsa più lunga',
-            value: longest == null ? '—' : '${formatKm(longest)} km',
-            color: AppTheme.accentGreen,
-          ),
-          _Record(
-            label: 'Serie settimane',
-            value: '${stats.currentWeekStreak}',
-            caption: 'record ${stats.bestWeekStreak}',
-            color: AppTheme.accentGold,
+          _extraRecords(
+            fastestKm: stats.fastestRunKmSeconds,
+            climb: stats.highestRunClimb,
           ),
         ],
       ),
@@ -61,17 +69,49 @@ class WalkingRecordsCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppTheme.border),
       ),
-      child: Row(
+      child: Column(
         children: [
-          _Record(
-            label: 'Camminata più lunga',
-            value: longest == null ? '—' : '${formatKm(longest)} km',
-            color: AppTheme.accentGold,
+          Row(
+            children: [
+              _Record(
+                label: 'Camminata più lunga',
+                value: longest == null ? '—' : '${formatKm(longest)} km',
+                color: AppTheme.accentGold,
+              ),
+            ],
+          ),
+          _extraRecords(
+            fastestKm: stats.fastestWalkKmSeconds,
+            climb: stats.highestWalkClimb,
           ),
         ],
       ),
     );
   }
+}
+
+/// Record che esistono solo se si registrano i dati facoltativi.
+Widget _extraRecords({int? fastestKm, int? climb}) {
+  if (fastestKm == null && climb == null) return const SizedBox.shrink();
+  return Padding(
+    padding: const EdgeInsets.only(top: 16),
+    child: Row(
+      children: [
+        if (fastestKm != null)
+          _Record(
+            label: 'Km più veloce',
+            value: '${formatPace(fastestKm.toDouble())}/km',
+            color: AppTheme.accentBlue,
+          ),
+        if (climb != null)
+          _Record(
+            label: 'Dislivello maggiore',
+            value: '+$climb m',
+            color: AppTheme.accentOrange,
+          ),
+      ],
+    ),
+  );
 }
 
 class _Record extends StatelessWidget {
@@ -95,9 +135,7 @@ class _Record extends StatelessWidget {
               fit: BoxFit.scaleDown,
               child: Text(value,
                   style: TextStyle(
-                      color: color,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900)),
+                      color: color, fontSize: 20, fontWeight: FontWeight.w900)),
             ),
             const SizedBox(height: 4),
             Text(label,

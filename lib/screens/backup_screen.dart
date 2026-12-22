@@ -137,7 +137,7 @@ class _BackupScreenState extends State<BackupScreen> {
               _ActionCard(
                 icon: Icons.directions_run_rounded,
                 title: 'Esporta Allenamenti',
-                subtitle: 'trainings.csv — data, tipo, km, tempi, categorie',
+                subtitle: 'trainings.csv — data, tipo, km, tempi, categorie, altri dati',
                 color: Colors.blue,
                 onTap: () => _run(() async {
                   final f = await _csvService.exportTrainings();

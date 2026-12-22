@@ -31,6 +31,16 @@ void main() {
       runSeconds: 1530,
       categories: ['shots', 'sprint'],
       notes: 'Ripetute, "lente"\nseconda riga',
+      kmPaces: [300, 290, 295, 300, 280, 310],
+      effort: 7,
+      surface: 'trail',
+      runKind: 'intervals',
+      avgHeartRate: 148,
+      maxHeartRate: 175,
+      elevationMeters: 85,
+      calories: 420,
+      cadence: 168,
+      steps: 6000,
     );
 
     final rows = _throughCsv(trainingsToCsvRows([original]));
@@ -45,6 +55,41 @@ void main() {
     expect(back.runSeconds, 1530);
     expect(back.categories, ['shots', 'sprint']);
     expect(back.notes, 'Ripetute, "lente"\nseconda riga');
+    expect(back.kmPaces, [300, 290, 295, 300, 280, 310]);
+    expect(back.effort, 7);
+    expect(back.surface, 'trail');
+    expect(back.runKind, 'intervals');
+    expect(back.avgHeartRate, 148);
+    expect(back.maxHeartRate, 175);
+    expect(back.elevationMeters, 85);
+    expect(back.calories, 420);
+    expect(back.cadence, 168);
+    expect(back.steps, 6000);
+  });
+
+  test('a file exported before the optional data still imports', () {
+    final back = trainingFromCsvRow(
+        ['r', '20/10/2026', 'running', '', '5.0', '1500', '', 'nota'])!;
+    expect(back.runSeconds, 1500);
+    expect(back.notes, 'nota');
+    expect(back.kmPaces, isNull);
+    expect(back.avgHeartRate, isNull);
+  });
+
+  test('invalid optional data is ignored, the training is kept', () {
+    final back = trainingFromCsvRow([
+      'r', '20/10/2026', 'running', '', '2.0', '600', '', '', //
+      '300|x', '11', 'luna', 'boh', '999', '', '-5', '0', 'abc', '',
+    ])!;
+    expect(back.distanceKm, 2);
+    expect(back.kmPaces, isNull);
+    expect(back.effort, isNull);
+    expect(back.surface, isNull);
+    expect(back.runKind, isNull);
+    expect(back.avgHeartRate, isNull);
+    expect(back.elevationMeters, isNull);
+    expect(back.calories, isNull);
+    expect(back.cadence, isNull);
   });
 
   test('technical row has empty run columns', () {
@@ -57,7 +102,10 @@ void main() {
     );
 
     final row = trainingsToCsvRows([model])[1];
-    expect(row, ['t', '20/10/2026', 'technical', '45', '', '', 'strength', '']);
+    expect(row, [
+      't', '20/10/2026', 'technical', '45', '', '', 'strength', '', //
+      for (var i = 0; i < 10; i++) '',
+    ]);
 
     final back = trainingFromCsvRow(row)!;
     expect(back.distanceKm, isNull);
@@ -105,7 +153,8 @@ void main() {
 
   test('empty id returns null', () {
     expect(
-        trainingFromCsvRow(['', '20/10/2026', 'running', '', '5', '1500', '', '']),
+        trainingFromCsvRow(
+            ['', '20/10/2026', 'running', '', '5', '1500', '', '']),
         isNull);
   });
 }

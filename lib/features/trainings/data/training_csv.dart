@@ -3,7 +3,8 @@ import 'package:intl/intl.dart';
 import '../domain/entities/training.dart';
 import 'models/training_model.dart';
 
-/// Colonne di `trainings.csv`.
+/// Colonne di `trainings.csv`. Le prime [_requiredColumns] ci sono sempre; le
+/// altre sono state aggiunte dopo e mancano nei file più vecchi.
 const trainingCsvHeader = [
   'id',
   'date',
@@ -13,12 +14,24 @@ const trainingCsvHeader = [
   'run_seconds',
   'categories',
   'notes',
+  'km_paces',
+  'effort',
+  'surface',
+  'run_kind',
+  'hr_avg',
+  'hr_max',
+  'elevation_m',
+  'calories',
+  'cadence',
+  'steps',
 ];
+
+const _requiredColumns = 8;
 
 final _date = DateFormat('dd/MM/yyyy');
 
-/// Header + una riga per allenamento. Km con punto decimale, categorie
-/// separate da `|`, valori assenti come stringa vuota.
+/// Header + una riga per allenamento. Km con punto decimale, categorie e passi
+/// per chilometro separati da `|`, valori assenti come stringa vuota.
 List<List<String>> trainingsToCsvRows(List<TrainingModel> items) => [
       trainingCsvHeader,
       for (final t in items)
@@ -31,13 +44,24 @@ List<List<String>> trainingsToCsvRows(List<TrainingModel> items) => [
           t.runSeconds?.toString() ?? '',
           t.categories.join('|'),
           t.notes ?? '',
+          (t.kmPaces ?? const []).join('|'),
+          t.effort?.toString() ?? '',
+          t.surface ?? '',
+          t.runKind ?? '',
+          t.avgHeartRate?.toString() ?? '',
+          t.maxHeartRate?.toString() ?? '',
+          t.elevationMeters?.toString() ?? '',
+          t.calories?.toString() ?? '',
+          t.cadence?.toString() ?? '',
+          t.steps?.toString() ?? '',
         ],
     ];
 
 /// Riga CSV → modello, o null se la riga non è valida (colonne mancanti,
-/// id vuoto, data o tipo non riconosciuti).
+/// id vuoto, data o tipo non riconosciuti). Un dato facoltativo non valido
+/// viene ignorato, senza scartare l'allenamento.
 TrainingModel? trainingFromCsvRow(List<dynamic> row) {
-  if (row.length < trainingCsvHeader.length) return null;
+  if (row.length < _requiredColumns) return null;
   final cells = [for (final c in row) c.toString().trim()];
   final id = cells[0];
   if (id.isEmpty) return null;
@@ -55,6 +79,17 @@ TrainingModel? trainingFromCsvRow(List<dynamic> row) {
   final km = double.tryParse(cells[4]);
   if (km != null && !km.isFinite) return null;
 
+  String cell(int i) => i < cells.length ? cells[i] : '';
+  int? number(int i, ({int min, int max}) range) {
+    final n = int.tryParse(cell(i));
+    return n == null || n < range.min || n > range.max ? null : n;
+  }
+
+  // Tutti i passi o nessuno: uno mancante sposterebbe gli altri.
+  final paces = [for (final p in cell(8).split('|')) int.tryParse(p.trim())];
+  final pacesOk = paces.every((p) => p != null && p > 0) &&
+      paces.length == stretchLengths(km ?? 0).length;
+
   final notes = row[7].toString();
   return TrainingModel(
     id: id,
@@ -68,5 +103,15 @@ TrainingModel? trainingFromCsvRow(List<dynamic> row) {
         if (c.trim().isNotEmpty) c.trim(),
     ],
     notes: notes.trim().isEmpty ? null : notes,
+    kmPaces: pacesOk ? paces.cast<int>() : null,
+    effort: number(9, RunLimits.effort),
+    surface: RunSurface.values.any((s) => s.name == cell(10)) ? cell(10) : null,
+    runKind: RunKind.values.any((k) => k.name == cell(11)) ? cell(11) : null,
+    avgHeartRate: number(12, RunLimits.heartRate),
+    maxHeartRate: number(13, RunLimits.heartRate),
+    elevationMeters: number(14, RunLimits.elevation),
+    calories: number(15, RunLimits.calories),
+    cadence: number(16, RunLimits.cadence),
+    steps: number(17, RunLimits.steps),
   );
 }

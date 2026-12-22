@@ -8,6 +8,29 @@ import 'package:calcetto_tracker/features/trainings/domain/entities/training.dar
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 
+/// Scrive come faceva l'app prima dei dati facoltativi: solo 8 campi.
+class _OldAdapter extends TypeAdapter<TrainingModel> {
+  @override
+  int get typeId => 3;
+
+  @override
+  TrainingModel read(BinaryReader reader) => throw UnimplementedError();
+
+  @override
+  void write(BinaryWriter writer, TrainingModel obj) {
+    final values = [
+      obj.id, obj.date, obj.type, obj.durationMinutes, //
+      obj.distanceKm, obj.runSeconds, obj.categories, obj.notes,
+    ];
+    writer.writeByte(values.length);
+    for (final (i, value) in values.indexed) {
+      writer
+        ..writeByte(i)
+        ..write(value);
+    }
+  }
+}
+
 Training _t(String id, DateTime date) => Training(
       id: id,
       date: date,
@@ -45,7 +68,8 @@ void main() {
   });
 
   test('save then getAll returns it', () async {
-    final result = await repository.saveTraining(_t('a', DateTime(2026, 10, 1)));
+    final result =
+        await repository.saveTraining(_t('a', DateTime(2026, 10, 1)));
 
     expect(result.isSuccess, isTrue);
     final list = all(await repository.getAllTrainings());
@@ -84,8 +108,55 @@ void main() {
   test('closed box returns CacheFailure', () async {
     await box.close();
 
-    final result = await repository.saveTraining(_t('a', DateTime(2026, 10, 1)));
+    final result =
+        await repository.saveTraining(_t('a', DateTime(2026, 10, 1)));
 
     expect(result.fold((_) => null, (f) => f), isA<CacheFailure>());
+  });
+
+  test('reads trainings saved before the optional data existed', () async {
+    Hive.registerAdapter(_OldAdapter(), override: true);
+    await box.put(
+        'old',
+        TrainingModel(
+            id: 'old',
+            date: DateTime(2026, 10, 1),
+            type: 'running',
+            distanceKm: 5,
+            runSeconds: 1500,
+            notes: 'nota'));
+    await box.close();
+    Hive.registerAdapter(TrainingModelAdapter(), override: true);
+    box = await Hive.openBox<TrainingModel>('trainingsBox');
+    repository = TrainingRepositoryImpl(
+        localDataSource: TrainingLocalDataSource(box: box));
+
+    final t = all(await repository.getAllTrainings()).single;
+    expect(t.paceSecondsPerKm, 300);
+    expect(t.notes, 'nota');
+    expect(t.details.kmPaces, isEmpty);
+    expect(t.details.hasTrackerData, isFalse);
+  });
+
+  test('optional data survives closing the box', () async {
+    await repository.saveTraining(_t('d', DateTime(2026, 10, 1)).copyWith(
+        details: const RunDetails(
+            kmPaces: [300, 300, 290, 310, 300],
+            effort: 6,
+            surface: RunSurface.track,
+            kind: RunKind.race,
+            avgHeartRate: 150,
+            steps: 1)));
+    await box.close();
+    box = await Hive.openBox<TrainingModel>('trainingsBox');
+    repository = TrainingRepositoryImpl(
+        localDataSource: TrainingLocalDataSource(box: box));
+
+    final d = all(await repository.getAllTrainings()).single.details;
+    expect(d.kmPaces, [300, 300, 290, 310, 300]);
+    expect(d.effort, 6);
+    expect(d.surface, RunSurface.track);
+    expect(d.kind, RunKind.race);
+    expect(d.avgHeartRate, 150);
   });
 }
