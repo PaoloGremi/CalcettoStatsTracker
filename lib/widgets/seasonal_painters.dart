@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../core/util/seasonal_theme.dart';
 
+part 'seasonal_painters_events.dart';
+
 /// Disegna la scena di una festività. Tutto è vettoriale e senza emoji: sul
 /// web il loro font arriva quando l'animazione è già partita e al loro posto
 /// resterebbero dei quadratini.
@@ -52,6 +54,18 @@ class SeasonalScenePainter extends CustomPainter {
       case SeasonalTheme.summer:
         _sun(canvas, size, t);
         _motes(canvas, size, t);
+      case SeasonalTheme.newYear:
+        _fireworks(canvas, size, t);
+      case SeasonalTheme.carnival:
+        _confetti(canvas, size, t, _EventScenes._party);
+        _streamers(canvas, size, t);
+        _masks(canvas, size, t);
+      case SeasonalTheme.birthday:
+        _balloons(canvas, size, t);
+        _confetti(canvas, size, t, _EventScenes._party);
+      case SeasonalTheme.anniversary:
+        _confetti(canvas, size, t, _EventScenes._golds);
+        _trophy(canvas, size, t);
       case SeasonalTheme.none:
         break;
     }

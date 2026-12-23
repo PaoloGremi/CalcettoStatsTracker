@@ -14,7 +14,7 @@ class ThemeController extends ChangeNotifier {
 
   bool get isLight => AppTheme.isLight;
 
-  /// Decorazioni di Natale, Pasqua, estate e Halloween: accese di base.
+  /// Decorazioni di festività e ricorrenze personali: accese di base.
   bool get decorations => _decorations;
   bool _decorations = true;
 

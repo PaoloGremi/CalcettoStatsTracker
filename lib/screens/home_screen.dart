@@ -11,6 +11,7 @@ import '../core/util/player_lookup.dart';
 import '../core/util/seasonal_theme.dart';
 import '../services/annual_goals.dart';
 import '../services/data_service.dart';
+import '../services/festive_event.dart';
 import '../theme/app_theme.dart';
 import '../theme/theme_controller.dart';
 import '../features/players/presentation/pages/players_page.dart';
@@ -29,6 +30,7 @@ import '../data/player_icons.dart';
 import 'settings_screen.dart';
 import '../widgets/add_action_menu.dart';
 import '../widgets/annual_goals_card.dart';
+import '../widgets/festive_greeting.dart';
 import '../widgets/goal_feedback.dart';
 import '../widgets/seasonal_overlay.dart';
 import '../widgets/seasonal_painters.dart';
@@ -39,7 +41,10 @@ class HomeScreen extends StatefulWidget {
   /// Forza una decorazione stagionale, come in `SplashScreen`: solo per prove.
   final SeasonalTheme? debugForceTheme;
 
-  const HomeScreen({super.key, this.debugForceTheme});
+  /// Data da usare per le ricorrenze al posto di oggi: solo per prove.
+  final DateTime? debugToday;
+
+  const HomeScreen({super.key, this.debugForceTheme, this.debugToday});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -231,15 +236,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           AppTheme.isLight ? Brightness.dark : Brightness.light,
     ));
 
-    final season = widget.debugForceTheme ??
-        (context.watch<ThemeController>().decorations
-            ? resolveSeasonalTheme()
-            : SeasonalTheme.none);
     final data = Provider.of<DataService>(context, listen: false);
     final players = data.getAllPlayers();
     final mainPlayer = _settings.mainPlayerId != null
         ? players.where((p) => p.id == _settings.mainPlayerId).firstOrNull
         : null;
+
+    final decorations = context.watch<ThemeController>().decorations;
+    final forced = widget.debugForceTheme;
+    final event = forced != null
+        ? FestiveEvent(forced)
+        : !decorations
+            ? FestiveEvent.none
+            : resolveFestiveEvent(
+                now: widget.debugToday,
+                birthDate: parseBirthDate(_settings.birthDate),
+                player: mainPlayer,
+                matches: data.getAllMatches(),
+              );
 
     return Scaffold(
       backgroundColor: AppTheme.bg,
@@ -313,14 +327,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 Positioned.fill(
-                  child: SeasonalOverlay(theme: season, compact: true),
+                  child: SeasonalOverlay(theme: event.theme, compact: true),
                 ),
-                Center(
-                  child: _FutCard(
-                    snowy: season == SeasonalTheme.christmas,
-                    player: mainPlayer,
-                    settings: _settings,
-                    buildAvatar: _buildShieldAvatar,
+                Positioned.fill(
+                  child: Column(
+                    children: [
+                      FestiveGreeting(event: event),
+                      Expanded(
+                        child: Padding(
+                          padding: event.title == null
+                              ? EdgeInsets.zero
+                              : const EdgeInsets.only(top: 4, bottom: 6),
+                          child: Center(
+                            child: _FutCard(
+                              snowy: event.theme == SeasonalTheme.christmas,
+                              player: mainPlayer,
+                              settings: _settings,
+                              buildAvatar: _buildShieldAvatar,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -982,49 +1010,54 @@ class _FutCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         // Colonna sinistra: overall + ruolo
-                        Column(
-                          children: [
-                            Text(
-                              '$_overall',
-                              style: TextStyle(
-                                color: c,
-                                fontSize: 32,
-                                fontWeight: FontWeight.w900,
-                                height: 1,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              player?.role ?? '—',
-                              style: TextStyle(
-                                color: c,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 1,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            // Numero maglia
-                            if (settings.jerseyNumber.isNotEmpty)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 5, vertical: 2),
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                      color: c.withValues(alpha: 0.5),
-                                      width: 1),
-                                  borderRadius: BorderRadius.circular(4),
+                        // (rimpicciolisce se la card è bassa)
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.topCenter,
+                          child: Column(
+                            children: [
+                              Text(
+                                '$_overall',
+                                style: TextStyle(
+                                  color: c,
+                                  fontSize: 32,
+                                  fontWeight: FontWeight.w900,
+                                  height: 1,
                                 ),
-                                child: Text(
-                                  '#${settings.jerseyNumber}',
-                                  style: TextStyle(
-                                    color: c.withValues(alpha: 0.85),
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w900,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                player?.role ?? '—',
+                                style: TextStyle(
+                                  color: c,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 1,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              // Numero maglia
+                              if (settings.jerseyNumber.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 5, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    border: Border.all(
+                                        color: c.withValues(alpha: 0.5),
+                                        width: 1),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    '#${settings.jerseyNumber}',
+                                    style: TextStyle(
+                                      color: c.withValues(alpha: 0.85),
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w900,
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
 
                         // Foto centrata che fuoriesce
@@ -1075,26 +1108,30 @@ class _FutCard extends StatelessWidget {
                   const SizedBox(height: 8),
 
                   // ── Stats a 2 colonne (ora calcolate) ─────────
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _statCol(c, [
-                        (stats.vel, 'VEL'),
-                        (stats.tir, 'TIR'),
-                        (stats.pas, 'PAS'),
-                      ]),
-                      Container(
-                        width: 1,
-                        height: 52,
-                        margin: const EdgeInsets.symmetric(horizontal: 14),
-                        color: c.withValues(alpha: 0.25),
-                      ),
-                      _statCol(c, [
-                        (stats.dri, 'DRI'),
-                        (stats.dif, 'DIF'),
-                        (stats.fis, 'FIS'),
-                      ]),
-                    ],
+                  // Rimpicciolisce se la card è stretta o il testo grande.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _statCol(c, [
+                          (stats.vel, 'VEL'),
+                          (stats.tir, 'TIR'),
+                          (stats.pas, 'PAS'),
+                        ]),
+                        Container(
+                          width: 1,
+                          height: 52,
+                          margin: const EdgeInsets.symmetric(horizontal: 14),
+                          color: c.withValues(alpha: 0.25),
+                        ),
+                        _statCol(c, [
+                          (stats.dri, 'DRI'),
+                          (stats.dif, 'DIF'),
+                          (stats.fis, 'FIS'),
+                        ]),
+                      ],
+                    ),
                   ),
                 ],
               ),

@@ -1088,7 +1088,7 @@ class _DecorationsSwitch extends StatelessWidget {
                 fontSize: 14,
                 fontWeight: FontWeight.w700)),
         subtitle: Text(
-            "Natale, Pasqua, estate e Halloween, all'avvio e in home",
+            "Festività, compleanno e anniversario della prima partita, all'avvio e in home",
             style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
         activeThumbColor: AppTheme.accentGreen,
         value: controller.decorations,

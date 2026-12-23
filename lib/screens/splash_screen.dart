@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../core/util/seasonal_theme.dart';
+import '../services/data_service.dart';
+import '../services/festive_event.dart';
 import '../theme/app_theme.dart';
 import '../theme/theme_controller.dart';
 import '../widgets/seasonal_overlay.dart';
 import 'home_screen.dart';
+import 'settings_screen.dart' show AppSettings, parseBirthDate;
 
 class SplashScreen extends StatefulWidget {
   /// Forza un tema stagionale specifico, bypassando [resolveSeasonalTheme].
@@ -13,7 +16,10 @@ class SplashScreen extends StatefulWidget {
   /// temporaneo in main.dart) — non usato in produzione.
   final SeasonalTheme? debugForceTheme;
 
-  const SplashScreen({super.key, this.debugForceTheme});
+  /// Data da usare per le ricorrenze al posto di oggi: solo per prove.
+  final DateTime? debugToday;
+
+  const SplashScreen({super.key, this.debugForceTheme, this.debugToday});
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
@@ -34,16 +40,17 @@ class _SplashScreenState extends State<SplashScreen>
 
   late final Animation<double> _overlayOpacity;
 
-  late final SeasonalTheme _seasonalTheme;
+  late SeasonalTheme _seasonalTheme =
+      widget.debugForceTheme ?? SeasonalTheme.none;
 
   @override
   void initState() {
     super.initState();
 
-    _seasonalTheme = widget.debugForceTheme ??
-        (context.read<ThemeController>().decorations
-            ? resolveSeasonalTheme()
-            : SeasonalTheme.none);
+    if (widget.debugForceTheme == null &&
+        context.read<ThemeController>().decorations) {
+      _resolveTheme();
+    }
 
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
@@ -84,6 +91,21 @@ class _SplashScreenState extends State<SplashScreen>
     _runSequence();
   }
 
+  /// Le preferenze sono già in memoria da `main()`: il tema arriva prima che
+  /// compaia il logo.
+  Future<void> _resolveTheme() async {
+    final settings = await AppSettings.load();
+    if (!mounted) return;
+    final data = context.read<DataService>();
+    final event = resolveFestiveEvent(
+      now: widget.debugToday,
+      birthDate: parseBirthDate(settings.birthDate),
+      player: data.getPlayerById(settings.mainPlayerId ?? ''),
+      matches: data.getAllMatches(),
+    );
+    setState(() => _seasonalTheme = event.theme);
+  }
+
   Future<void> _runSequence() async {
     await Future.delayed(const Duration(milliseconds: 200));
     if (!mounted) return;
@@ -120,12 +142,19 @@ class _SplashScreenState extends State<SplashScreen>
         SeasonalTheme.halloween => AppTheme.accentOrange,
         SeasonalTheme.summer => AppTheme.accentBlue,
         SeasonalTheme.easter => AppTheme.accentGreen,
-        SeasonalTheme.none => AppTheme.accentGold,
+        SeasonalTheme.newYear => AppTheme.accentBlue,
+        SeasonalTheme.carnival => AppTheme.accentOrange,
+        SeasonalTheme.birthday => AppTheme.accentRed,
+        SeasonalTheme.anniversary || SeasonalTheme.none => AppTheme.accentGold,
       };
 
   String get _tagline => switch (_seasonalTheme) {
         SeasonalTheme.christmas => '⚽ BUONE FESTE',
         SeasonalTheme.easter => '⚽ BUONA PASQUA',
+        SeasonalTheme.newYear => '⚽ BUON ANNO',
+        SeasonalTheme.carnival => '⚽ BUON CARNEVALE',
+        SeasonalTheme.birthday => '⚽ BUON COMPLEANNO',
+        SeasonalTheme.anniversary => '⚽ BUON ANNIVERSARIO',
         _ => '⚽ EMOZIONI DA SEGNARE',
       };
 

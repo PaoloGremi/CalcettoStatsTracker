@@ -61,9 +61,10 @@ Operations that can fail return `Result<T>` (a custom sealed class in [`lib/core
 - Prefer `AppTheme` tokens over hardcoded `Colors.white`/`Color(0xFF1x1x1x)` on normal surfaces; hardcoded colors are fine on photos, the pitch, and self-styled sections (newspaper cards, AI coach).
 
 ## Seasonal decorations
-- [`resolveSeasonalTheme`](lib/core/util/seasonal_theme.dart) picks the season by date (Christmas is Dec 1 – Jan 6); `SeasonalOverlay` draws it on the splash and, `compact`, over the stadium box in home. The on/off switch is `ThemeController.decorations`.
+- [`resolveSeasonalTheme`](lib/core/util/seasonal_theme.dart) picks the season by date (Christmas is Dec 1 – Jan 6, except New Year on Dec 31 – Jan 1); `SeasonalOverlay` draws it on the splash and, `compact`, over the stadium box in home. The on/off switch is `ThemeController.decorations`.
 - Scenes in `seasonal_painters.dart` are vector-only: **no emoji in a `CustomPainter`**, on web their font loads after the text is laid out and black boxes remain. Motion must be a continuous function of `time`.
-- To check another season use `debugForceTheme` on `SplashScreen`/`HomeScreen`.
+- Splash and home call [`resolveFestiveEvent`](lib/services/festive_event.dart), not `resolveSeasonalTheme`: it puts the personal events first (main player's birthday, then the anniversary of their first match) and carries the home greeting text. `SeasonalTheme.index` seeds the scenes: add new values at the end.
+- To check a date use `debugToday` on `SplashScreen`/`HomeScreen`; to check another season use `debugForceTheme` on `SplashScreen`/`HomeScreen`.
 
 ## Utilities
 - [`resolvePlayerName(id)`](lib/core/util/player_lookup.dart) — resolves player name from Hive by id with a fallback; use this everywhere instead of inline `HiveBoxes.playersBox.get(id)?.name` lookups.

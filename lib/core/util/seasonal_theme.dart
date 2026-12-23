@@ -4,21 +4,39 @@
 /// [DateTime] esplicita invece di affidarsi a [DateTime.now()].
 library;
 
-enum SeasonalTheme { none, christmas, easter, halloween, summer }
+/// [birthday] e [anniversary] sono personali: non dipendono solo dalla data e
+/// li sceglie `resolveFestiveEvent`.
+enum SeasonalTheme {
+  none,
+  christmas,
+  easter,
+  halloween,
+  summer,
+  newYear,
+  carnival,
+  birthday,
+  anniversary,
+}
 
 /// Determina il tema stagionale attivo per la data indicata (default: oggi).
 ///
-/// Le finestre non si sovrappongono mai (Pasqua cade sempre tra marzo e
-/// aprile), quindi l'ordine dei controlli non è critico per la correttezza,
-/// ma riflette comunque le festività "a mese fisso" prima di quella mobile:
+/// Capodanno sta dentro il periodo di Natale e va controllato prima; le altre
+/// finestre non si sovrappongono mai (Carnevale cade tra fine gennaio e
+/// inizio marzo, Pasqua tra marzo e aprile):
+/// - 31 dicembre e 1° gennaio → Capodanno
 /// - Dal 1° dicembre al 6 gennaio → Natale
 /// - Ottobre (1–31) → Halloween
 /// - Giugno–Agosto → Estate
+/// - Da giovedì grasso a martedì grasso → Carnevale
 /// - Da una settimana prima di Pasqua a Pasquetta inclusa → Pasqua
 /// - Altrimenti → nessun tema
 SeasonalTheme resolveSeasonalTheme([DateTime? now]) {
   final today = _dateOnly(now ?? DateTime.now());
 
+  if ((today.month == 12 && today.day == 31) ||
+      (today.month == 1 && today.day == 1)) {
+    return SeasonalTheme.newYear;
+  }
   if (today.month == 12 || (today.month == 1 && today.day <= 6)) {
     return SeasonalTheme.christmas;
   }
@@ -26,6 +44,13 @@ SeasonalTheme resolveSeasonalTheme([DateTime? now]) {
   if (today.month >= 6 && today.month <= 8) return SeasonalTheme.summer;
 
   final easter = computeEasterSunday(today.year);
+  // Il martedì grasso è 47 giorni prima di Pasqua.
+  final shroveTuesday = DateTime(easter.year, easter.month, easter.day - 47);
+  final fatThursday = DateTime(easter.year, easter.month, easter.day - 52);
+  if (!today.isBefore(fatThursday) && !today.isAfter(shroveTuesday)) {
+    return SeasonalTheme.carnival;
+  }
+
   final easterWindowStart = easter.subtract(const Duration(days: 7));
   final easterWindowEnd = easter.add(const Duration(days: 1)); // Pasquetta
   if (!today.isBefore(easterWindowStart) && !today.isAfter(easterWindowEnd)) {
