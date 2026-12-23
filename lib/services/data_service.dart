@@ -167,7 +167,15 @@ class DataService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Le partite giocate lì ne conservano il nome al posto dell'id, che da
+  /// solo non direbbe più nulla.
   Future<void> deleteField(String id) async {
+    final name = getFieldById(id)?.name.trim() ?? '';
+    for (final m in HiveBoxes.matchesBox.values.toList()) {
+      if (m.fieldLocation != id) continue;
+      m.fieldLocation = name.isEmpty ? 'Other' : name;
+      await HiveBoxes.matchesBox.put(m.id, m);
+    }
     await HiveBoxes.fieldsBox.delete(id);
     notifyListeners();
   }

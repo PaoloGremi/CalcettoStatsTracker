@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
@@ -10,6 +9,7 @@ import '../screens/vote_screen.dart';
 import '../services/data_service.dart';
 import '../services/match_history.dart';
 import '../theme/app_theme.dart';
+import 'field_header.dart';
 import 'match_ui.dart';
 
 class MatchCard extends StatelessWidget {
@@ -20,18 +20,6 @@ class MatchCard extends StatelessWidget {
   final String? mainPlayerId;
 
   const MatchCard({required this.match, this.mainPlayerId, super.key});
-
-  /// Ritorna null se si deve usare l'asset di fallback, altrimenti il path del file.
-  String? _fieldImageFilePath(BuildContext context) {
-    final f = Provider.of<DataService>(context, listen: false)
-        .getFieldById(match.fieldLocation);
-    if (f != null && f.imagePath != null && File(f.imagePath!).existsSync()) {
-      return f.imagePath;
-    }
-    return null;
-  }
-
-  String get _legacyAsset => 'assets/images/sfondoPalloneGenerico.png';
 
   List<({String name, bool me})> _names(List<String> ids) => [
         for (final id in ids)
@@ -47,7 +35,6 @@ class MatchCard extends StatelessWidget {
     final mvpName = resolvePlayerName(match.mvp);
     final hustleName = resolvePlayerName(match.hustlePlayer);
     final bestGoalName = resolvePlayerName(match.bestGoalPlayer);
-    final fieldImagePath = _fieldImageFilePath(context);
 
     return GestureDetector(
       onTap: () => Navigator.push(
@@ -72,12 +59,12 @@ class MatchCard extends StatelessWidget {
           child: Column(
             children: [
               // ── ZONA 1: Header campo ───────────────────────────
-              _FieldHeader(
-                fieldImagePath: fieldImagePath,
-                fallbackAsset: _legacyAsset,
-                locationLabel: matchLocationLabel(context, match),
-                date: date,
-                time: time,
+              FieldHeader(
+                imagePath: Provider.of<DataService>(context, listen: false)
+                    .getFieldById(match.fieldLocation)
+                    ?.imagePath,
+                name: matchLocationLabel(context, match),
+                trailing: _DateAndTime(date: date, time: time),
               ),
 
               // ── ZONA 2: Punteggio ──────────────────────────────
@@ -114,117 +101,48 @@ class MatchCard extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-// ZONA 1 — Header campo
+// ZONA 1 — Data e ora nella testata del campo
 // ─────────────────────────────────────────────────────────────
 
-class _FieldHeader extends StatelessWidget {
-  /// Path file locale (da FieldModel). Null se non disponibile.
-  final String? fieldImagePath;
-
-  /// Asset di fallback (vecchi campi hardcoded o generico).
-  final String fallbackAsset;
-  final String locationLabel;
+class _DateAndTime extends StatelessWidget {
   final String date;
   final String time;
 
-  const _FieldHeader({
-    required this.fieldImagePath,
-    required this.fallbackAsset,
-    required this.locationLabel,
-    required this.date,
-    required this.time,
-  });
+  const _DateAndTime({required this.date, required this.time});
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 88,
-      child: Stack(
-        fit: StackFit.expand,
+  Widget build(BuildContext context) => Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          // Sfondo: foto campo da file o asset legacy
-          fieldImagePath != null
-              ? Image.file(File(fieldImagePath!), fit: BoxFit.cover)
-              : Image.asset(fallbackAsset, fit: BoxFit.cover),
-
-          // Overlay scurito
+          Text(
+            date.toUpperCase(),
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.8),
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.5,
+            ),
+          ),
+          const SizedBox(height: 4),
           Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.black.withValues(alpha: 0.3),
-                  Colors.black.withValues(alpha: 0.82),
-                ],
+              color: Colors.white.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.3)),
+            ),
+            child: Text(
+              '⏰  $time',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
               ),
             ),
           ),
-
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                // Nome campo
-                const Icon(Icons.sports_soccer, color: Colors.white, size: 16),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    locationLabel.toUpperCase(),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 13,
-                      letterSpacing: 2,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                // Data + ora
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      date.toUpperCase(),
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.8),
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 9, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.3)),
-                      ),
-                      child: Text(
-                        '⏰  $time',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
         ],
-      ),
-    );
-  }
+      );
 }
 
 // ─────────────────────────────────────────────────────────────

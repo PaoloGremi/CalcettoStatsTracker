@@ -15,7 +15,10 @@ import 'settings_screen.dart';
 /// Storico delle partite: raggruppate per mese, filtrabili, in card o in
 /// righe compatte.
 class HistoryMatch extends StatefulWidget {
-  const HistoryMatch({super.key});
+  const HistoryMatch({super.key, this.initialFieldId});
+
+  /// Apre lo storico già filtrato su un campo.
+  final String? initialFieldId;
 
   /// Preferenza (SharedPreferences) per la vista compatta.
   static const compactViewKey = 'history_compact_view';
@@ -25,7 +28,8 @@ class HistoryMatch extends StatefulWidget {
 }
 
 class _HistoryMatchState extends State<HistoryMatch> {
-  MatchHistoryFilter _filter = const MatchHistoryFilter();
+  late MatchHistoryFilter _filter =
+      MatchHistoryFilter(fieldId: widget.initialFieldId);
   String? _mainPlayerId;
   bool _compact = false;
 

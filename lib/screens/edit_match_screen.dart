@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 import '../core/util/date_formatters.dart';
 import '../models/match_model.dart';
 import '../models/player_model.dart';
@@ -82,6 +83,15 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
     if (fieldId != null && !allFields.any((f) => f.id == fieldId)) {
       fieldId = null;
     }
+
+    // Un campo eliminato resta come nome sulla partita: senza sceglierne un
+    // altro, salvare non deve cancellarlo.
+    final original = widget.match.fieldLocation;
+    final formerField = data.getFieldById(original) == null &&
+            !Uuid.isValidUUID(fromString: original)
+        ? original
+        : '';
+    final fieldLocation = fieldId ?? formerField;
 
     final selectedField = fieldId != null
         ? allFields.where((f) => f.id == fieldId).firstOrNull
@@ -176,7 +186,10 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
                             focusedBorder: InputBorder.none,
                             contentPadding: EdgeInsets.zero,
                           ),
-                          hint: Text('— Nessuno —',
+                          hint: Text(
+                              formerField.isEmpty || formerField == 'Other'
+                                  ? '— Nessuno —'
+                                  : formerField,
                               style: TextStyle(
                                   color: AppTheme.textMuted, fontSize: 13)),
                           items: allFields
@@ -435,7 +448,7 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
                         votes: widget.match.votes,
                         comments: widget.match.comments,
                         goals: widget.match.goals,
-                        fieldLocation: fieldId ?? '',
+                        fieldLocation: fieldLocation,
                         mvp: mvpPlayerId ?? '',
                         hustlePlayer: hustlePlayerId ?? '',
                         bestGoalPlayer: bestGoalPlayerId ?? '',
@@ -481,7 +494,7 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
                         votes: widget.match.votes,
                         comments: widget.match.comments,
                         goals: widget.match.goals,
-                        fieldLocation: fieldId ?? '',
+                        fieldLocation: fieldLocation,
                         mvp: mvpPlayerId ?? '',
                         hustlePlayer: hustlePlayerId ?? '',
                         bestGoalPlayer: bestGoalPlayerId ?? '',

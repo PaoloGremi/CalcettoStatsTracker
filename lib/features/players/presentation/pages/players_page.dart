@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../core/di/service_locator.dart';
 import '../../../../theme/app_theme.dart';
+import '../../../../widgets/edit_delete_menu.dart';
 import '../../../../widgets/player_avatar.dart';
 import '../../../../widgets/player_search_field.dart';
 import '../../domain/entities/player.dart';
@@ -461,8 +462,6 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
-enum _PlayerAction { edit, delete }
-
 /// "Figurina" del giocatore: foto in evidenza, nome e ruolo, nei colori del
 /// reparto. Modifica ed elimina stanno nel menu ⋮ in alto a destra.
 class _PlayerCard extends StatelessWidget {
@@ -541,43 +540,7 @@ class _PlayerCard extends StatelessWidget {
             child: SizedBox(
               width: 34,
               height: 34,
-              child: PopupMenuButton<_PlayerAction>(
-                tooltip: 'Azioni',
-                padding: EdgeInsets.zero,
-                iconSize: 18,
-                color: AppTheme.surfaceAlt,
-                icon: Icon(Icons.more_vert_rounded, color: AppTheme.textMuted),
-                onSelected: (action) => switch (action) {
-                  _PlayerAction.edit => onEdit(),
-                  _PlayerAction.delete => onDelete(),
-                },
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                    value: _PlayerAction.edit,
-                    child: Row(
-                      children: [
-                        Icon(Icons.edit_rounded,
-                            color: AppTheme.textSecondary, size: 18),
-                        const SizedBox(width: 10),
-                        Text('Modifica',
-                            style: TextStyle(color: AppTheme.textPrimary)),
-                      ],
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: _PlayerAction.delete,
-                    child: Row(
-                      children: [
-                        Icon(Icons.delete_outline_rounded,
-                            color: AppTheme.accentRed, size: 18),
-                        const SizedBox(width: 10),
-                        Text('Elimina',
-                            style: TextStyle(color: AppTheme.accentRed)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+              child: EditDeleteMenu(onEdit: onEdit, onDelete: onDelete),
             ),
           ),
         ],

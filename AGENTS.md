@@ -32,6 +32,8 @@ Mutations (`add`/`update`/`delete`) in [`PlayerRepositoryImpl`](lib/features/pla
 
 `deletePlayer` in `DataService` also does referential cleanup (removes player from match rosters, votes, goals). Reimplementing delete in the repository without calling `DataService.deletePlayer` would leave orphaned references.
 
+`deleteField` rewrites `fieldLocation` of that field's matches from the id to the field's **name**. So `fieldLocation` is an id, a free label or `'Other'`: show it with `matchLocationLabel`, and never blank it just because no field has that id (`EditMatchScreen` keeps it on save).
+
 ## Error handling pattern
 Operations that can fail return `Result<T>` (a custom sealed class in [`lib/core/error/result.dart`](lib/core/error/result.dart)), not exceptions or `Either`. Use `.fold(onSuccess, onFailure)` to consume. Do not throw across layer boundaries — catch at the repository boundary and wrap in `CacheFailure`/`NetworkFailure`/`ValidationFailure`.
 
