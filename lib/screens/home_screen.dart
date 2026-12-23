@@ -128,16 +128,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _openSettings({bool showGoals = false}) async {
-    final updated = await Navigator.push<bool>(
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) =>
             SettingsScreen(trainingDates: _trainingDates, showGoals: showGoals),
       ),
     );
-    if (updated == true) _loadSettings();
-    // Da lì si arriva al backup: un import può aver aggiunto allenamenti.
-    if (mounted) _trainings.load();
+    // Anche senza salvare: da lì si arriva al backup.
+    _reloadAfterBackup();
+  }
+
+  /// Un ripristino può aver cambiato allenamenti, profilo e obiettivi.
+  void _reloadAfterBackup() {
+    if (!mounted) return;
+    _trainings.load();
+    _loadSettings();
   }
 
   /// Il + centrale: nuova partita o nuovo allenamento.
@@ -282,8 +288,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             tooltip: 'Backup CSV',
             onPressed: () => Navigator.push(context,
                     MaterialPageRoute(builder: (_) => const BackupScreen()))
-                // Un import può aver aggiunto allenamenti.
-                .then((_) => _trainings.load()),
+                .then((_) => _reloadAfterBackup()),
           ),
           IconButton(
             icon: Icon(Icons.settings_rounded,

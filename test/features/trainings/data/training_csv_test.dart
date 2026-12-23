@@ -3,7 +3,7 @@ import 'package:calcetto_tracker/features/trainings/data/training_csv.dart';
 import 'package:csv/csv.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Stessi parametri di `CsvService._toCsv` / `_fromCsv`.
+/// Stessi parametri di `encodeCsv` / `decodeCsv`.
 List<List<dynamic>> _throughCsv(List<List<String>> rows) {
   final text = const ListToCsvConverter(
     fieldDelimiter: ',',
@@ -145,6 +145,13 @@ void main() {
         trainingFromCsvRow(
             ['a', '20/10/2026', 'running', '', 'NaN', '1500', '', '']),
         isNull);
+  });
+
+  test('distance accepts a decimal comma, unreadable ones drop the row', () {
+    TrainingModel? row(String km) => trainingFromCsvRow(
+        ['a', '20/10/2026', 'running', '', km, '1500', '', '']);
+    expect(row('5,25')!.distanceKm, 5.25);
+    expect(row('05-mag'), isNull);
   });
 
   test('short row returns null', () {

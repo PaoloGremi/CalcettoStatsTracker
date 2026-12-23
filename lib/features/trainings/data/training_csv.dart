@@ -69,6 +69,7 @@ TrainingModel? trainingFromCsvRow(List<dynamic> row) {
   final DateTime date;
   try {
     date = _date.parseStrict(cells[1]);
+    if (date.year < 1900) return null; // anno a due cifre
   } on FormatException {
     return null;
   }
@@ -76,8 +77,10 @@ TrainingModel? trainingFromCsvRow(List<dynamic> row) {
   final type = cells[2];
   if (!TrainingType.values.any((t) => t.name == type)) return null;
 
-  final km = double.tryParse(cells[4]);
-  if (km != null && !km.isFinite) return null;
+  // Excel in italiano scrive "5,25". Una distanza illeggibile scarta la riga:
+  // perderla in silenzio cambierebbe i totali.
+  final km = double.tryParse(cells[4].replaceAll(',', '.'));
+  if (cells[4].isNotEmpty && (km == null || !km.isFinite)) return null;
 
   String cell(int i) => i < cells.length ? cells[i] : '';
   int? number(int i, ({int min, int max}) range) {

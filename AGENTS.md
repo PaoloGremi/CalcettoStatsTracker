@@ -34,6 +34,12 @@ Mutations (`add`/`update`/`delete`) in [`PlayerRepositoryImpl`](lib/features/pla
 
 `deleteField` rewrites `fieldLocation` of that field's matches from the id to the field's **name**. So `fieldLocation` is an id, a free label or `'Other'`: show it with `matchLocationLabel`, and never blank it just because no field has that id (`EditMatchScreen` keeps it on save).
 
+## CSV backup
+- `BackupKind` ([`backup_csv.dart`](lib/services/backup_csv.dart)) lists the files in restore order and recognises them **by header, never by name**: keep the first columns as they are and append new ones at the end, older files must still import.
+- [`BackupImporter.read`](lib/services/backup_import.dart) only builds a `BackupPlan` (shown for confirmation); `apply` is the only step that writes. An unreadable row goes in `problems`: never replace it with a default (e.g. today's date). Restoring players or matches recounts awards and career goals from the matches.
+- Profile and annual goals go through the key whitelist in `BackupSettings`; the OpenAI key must never be exported. Photos are not in the backup, only their path.
+- On web there are no file paths: read `bytes`, and export with a download. On iPad sharing needs `sharePositionOrigin`.
+
 ## Error handling pattern
 Operations that can fail return `Result<T>` (a custom sealed class in [`lib/core/error/result.dart`](lib/core/error/result.dart)), not exceptions or `Either`. Use `.fold(onSuccess, onFailure)` to consume. Do not throw across layer boundaries — catch at the repository boundary and wrap in `CacheFailure`/`NetworkFailure`/`ValidationFailure`.
 

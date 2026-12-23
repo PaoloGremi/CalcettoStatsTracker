@@ -394,6 +394,31 @@ void main() {
       await tearDownData(tester);
     });
 
+    testWidgets('after a restore shows the new profile, not the old one',
+        (tester) async {
+      await setUpData(tester, prefs: {'info_favorite_team': 'Toro'});
+      await pump(tester);
+      Finder team(String name) => find.widgetWithText(TextField, name);
+      Future<void> restoreWhileInBackup(String name) async {
+        await tester.tap(find.text('Backup e ripristino'));
+        await tester.pumpAndSettle();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('info_favorite_team', name);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+
+      await restoreWhileInBackup('Samp');
+      expect(team('Samp'), findsOneWidget);
+
+      // Le modifiche non ancora salvate restano.
+      await tester.enterText(team('Samp'), 'Genoa');
+      await restoreWhileInBackup('Lecce');
+      expect(team('Genoa'), findsOneWidget);
+
+      await tearDownData(tester);
+    });
+
     testWidgets('does not overflow on a narrow, scaled screen', (tester) async {
       await setUpData(tester,
           prefs: {'main_player_id': 'me', 'info_jersey_number': '10'});

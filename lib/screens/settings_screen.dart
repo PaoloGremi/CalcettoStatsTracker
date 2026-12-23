@@ -181,6 +181,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _openBackup() async {
+    final unsaved = _snapshot() != _savedSnapshot;
+    await Navigator.push(
+        context, MaterialPageRoute(builder: (_) => const BackupScreen()));
+    // Un ripristino può aver cambiato profilo e obiettivi: senza rileggerli,
+    // Salva rimetterebbe quelli di prima. Le modifiche in corso restano.
+    if (mounted && !unsaved) _loadSettings();
+  }
+
   /// Uscita dalla schermata: chiede conferma se ci sono modifiche non
   /// salvate (tema e foto si applicano subito e non contano).
   Future<void> _confirmLeave() async {
@@ -507,10 +516,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           icon: Icons.backup_rounded,
                           label: 'Backup e ripristino',
                           subtitle: 'Esporta o importa i dati in CSV',
-                          onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => const BackupScreen())),
+                          onTap: _openBackup,
                         ),
                         const FifaDivider(),
                         _LinkRow(

@@ -1,56 +1,141 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../services/backup_csv.dart';
+import '../services/backup_import.dart';
 import '../services/csv_service.dart';
 import '../services/data_service.dart';
+import '../widgets/backup_plan_dialog.dart';
 
 class BackupScreen extends StatefulWidget {
-  const BackupScreen({super.key});
+  const BackupScreen({super.key, this.service});
+
+  /// Sostituibile nei test.
+  final CsvService? service;
 
   @override
   State<BackupScreen> createState() => _BackupScreenState();
 }
 
 class _BackupScreenState extends State<BackupScreen> {
-  final CsvService _csvService = CsvService();
+  late final CsvService _csvService = widget.service ?? CsvService();
   bool _isLoading = false;
 
-  // ── Helpers UI ────────────────────────────────────────────────
+  static const _exports = [
+    (
+      BackupKind.players,
+      Icons.people_rounded,
+      'Esporta Giocatori',
+      'players.csv — nome, ruolo, icona'
+    ),
+    (
+      BackupKind.fields,
+      Icons.stadium_rounded,
+      'Esporta Campi',
+      'fields.csv — nome, indirizzo'
+    ),
+    (
+      BackupKind.matches,
+      Icons.sports_soccer_rounded,
+      'Esporta Partite',
+      'matches.csv — data, campo, punteggi, squadre'
+    ),
+    (
+      BackupKind.votes,
+      Icons.star_rounded,
+      'Esporta Voti & Commenti',
+      'votes_comments.csv — voti e commenti per partita'
+    ),
+    (
+      BackupKind.trainings,
+      Icons.directions_run_rounded,
+      'Esporta Allenamenti',
+      'trainings.csv — data, tipo, km, tempi, categorie, altri dati'
+    ),
+    (
+      BackupKind.settings,
+      Icons.flag_rounded,
+      'Esporta Profilo & Obiettivi',
+      'profile_goals.csv — i tuoi dati e gli obiettivi annuali'
+    ),
+    (
+      BackupKind.stats,
+      Icons.bar_chart_rounded,
+      'Esporta Statistiche',
+      'stats.csv — solo da consultare, non serve per il ripristino'
+    ),
+  ];
 
-  Future<void> _run(Future<void> Function() action) async {
+  // ── Azioni ────────────────────────────────────────────────────
+
+  /// Mostra l'attesa durante [action]; null se fallisce (e avvisa).
+  Future<T?> _run<T>(Future<T> Function() action, String onError) async {
     setState(() => _isLoading = true);
     try {
-      await action();
-    } catch (e) {
-      if (mounted) _showError('Errore: $e');
+      return await action();
+    } catch (e, stack) {
+      debugPrint('Backup: $e\n$stack');
+      if (mounted) _showSnack(onError, isError: true);
+      return null;
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
   void _showSnack(String message, {bool isError = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: isError ? Colors.red[700] : Colors.green[700],
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: const TextStyle(color: Colors.white)),
+          backgroundColor: isError ? Colors.red[700] : Colors.green[700],
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
-  void _showError(String message) => _showSnack(message, isError: true);
+  /// [card] è la card toccata: su iPad la condivisione si apre da lì.
+  Future<void> _export(BuildContext card, List<BackupKind> kinds) async {
+    final box = card.findRenderObject()! as RenderBox;
+    final origin = box.localToGlobal(Offset.zero) & box.size;
+    final done = await _run(() => _csvService.export(kinds, origin: origin),
+        'Esportazione non riuscita. I dati nell\'app non sono cambiati.');
+    if (done != true || !mounted) return;
+    _showSnack(kinds.length == 1
+        ? '${kinds.single.fileName} esportato'
+        : '${kinds.length} file esportati');
+  }
 
-  Future<void> _showImportResult(ImportResult result, String label) async {
-    if (result.cancelled) return;
-    if (!result.success) {
-      _showError(result.errorMessage ?? 'Errore sconosciuto');
+  Future<void> _import() async {
+    // Senza attesa a schermo: il selettore dei file la coprirebbe comunque.
+    final BackupPlan? plan;
+    try {
+      plan = await _csvService.pickBackup();
+    } catch (e, stack) {
+      debugPrint('Backup: $e\n$stack');
+      if (mounted) {
+        _showSnack('Non riesco a leggere i file scelti.', isError: true);
+      }
       return;
     }
-    _showSnack(
-        '$label importati: ${result.imported}  •  saltati: ${result.skipped}');
-    // Forza rebuild del provider
-    if (mounted) {
-      Provider.of<DataService>(context, listen: false).invalidate();
-    }
+    if (plan == null || !mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => BackupPlanDialog(plan: plan!),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final data = Provider.of<DataService>(context, listen: false);
+    final done = await _run(() async {
+      try {
+        await _csvService.restore(plan!);
+      } finally {
+        // Anche a metà: le altre schermate devono vedere ciò che è cambiato.
+        data.invalidate();
+      }
+      return true;
+    }, 'Ripristino interrotto. Riprova con gli stessi file.');
+    if (done == true && mounted) _showSnack('Ripristino completato');
   }
 
   // ── Build ─────────────────────────────────────────────────────
@@ -65,7 +150,7 @@ class _BackupScreenState extends State<BackupScreen> {
             padding: const EdgeInsets.all(20),
             children: [
               // ── EXPORT ──────────────────────────────────────────
-              _SectionHeader(
+              const _SectionHeader(
                 icon: Icons.upload_rounded,
                 title: 'Esporta dati',
                 color: Colors.green,
@@ -74,165 +159,46 @@ class _BackupScreenState extends State<BackupScreen> {
               _ActionCard(
                 icon: Icons.file_download_rounded,
                 title: 'Esporta tutto',
-                subtitle: 'Genera tutti e 6 i CSV e condividili',
+                subtitle: 'Il backup completo: ${BackupKind.values.length} '
+                    'file CSV. Le foto non sono incluse',
                 color: Colors.green,
-                onTap: () => _run(() => _csvService.exportAll()),
+                onTap: (card) => _export(card, BackupKind.values),
               ),
-              const Divider(height: 32),
-              _ActionCard(
-                icon: Icons.people_rounded,
-                title: 'Esporta Giocatori',
-                subtitle: 'players.csv — nome, ruolo, icona',
-                color: Colors.blue,
-                onTap: () => _run(() async {
-                  final f = await _csvService.exportPlayers();
-                  _showSnack('✅ Salvato: ${f.path.split('/').last}');
-                }),
-              ),
-              const SizedBox(height: 10),
-              _ActionCard(
-                icon: Icons.stadium_rounded,
-                title: 'Esporta Campi',
-                subtitle: 'fields.csv — nome, indirizzo',
-                color: Colors.blue,
-                onTap: () => _run(() async {
-                  final f = await _csvService.exportFields();
-                  _showSnack('✅ Salvato: ${f.path.split('/').last}');
-                }),
-              ),
-              const SizedBox(height: 10),
-              _ActionCard(
-                icon: Icons.sports_soccer_rounded,
-                title: 'Esporta Partite',
-                subtitle: 'matches.csv — data, campo, punteggi, squadre',
-                color: Colors.blue,
-                onTap: () => _run(() async {
-                  final f = await _csvService.exportMatches();
-                  _showSnack('✅ Salvato: ${f.path.split('/').last}');
-                }),
-              ),
-              const SizedBox(height: 10),
-              _ActionCard(
-                icon: Icons.star_rounded,
-                title: 'Esporta Voti & Commenti',
-                subtitle: 'votes_comments.csv — voti e commenti per partita',
-                color: Colors.blue,
-                onTap: () => _run(() async {
-                  final f = await _csvService.exportVotes();
-                  _showSnack('✅ Salvato: ${f.path.split('/').last}');
-                }),
-              ),
-              const SizedBox(height: 10),
-              _ActionCard(
-                icon: Icons.bar_chart_rounded,
-                title: 'Esporta Statistiche',
-                subtitle: 'stats.csv — medie, best/worst voto per giocatore',
-                color: Colors.blue,
-                onTap: () => _run(() async {
-                  final f = await _csvService.exportStats();
-                  _showSnack('✅ Salvato: ${f.path.split('/').last}');
-                }),
-              ),
-              const SizedBox(height: 10),
-              _ActionCard(
-                icon: Icons.directions_run_rounded,
-                title: 'Esporta Allenamenti',
-                subtitle: 'trainings.csv — data, tipo, km, tempi, categorie, altri dati',
-                color: Colors.blue,
-                onTap: () => _run(() async {
-                  final f = await _csvService.exportTrainings();
-                  _showSnack('✅ Salvato: ${f.path.split('/').last}');
-                }),
-              ),
-
               const SizedBox(height: 32),
 
               // ── IMPORT ──────────────────────────────────────────
-              _SectionHeader(
+              const _SectionHeader(
                 icon: Icons.download_rounded,
                 title: 'Importa dati',
                 color: Colors.orange,
               ),
-              const SizedBox(height: 4),
-              Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.orange.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
-                  border:
-                      Border.all(color: Colors.orange.withValues(alpha: 0.4)),
+              const SizedBox(height: 8),
+              _ActionCard(
+                icon: Icons.restore_rounded,
+                title: 'Importa backup',
+                subtitle: 'Scegli insieme i file CSV, anche solo alcuni. '
+                    'Prima di importare vedi un riepilogo',
+                color: Colors.orange,
+                onTap: (_) => _import(),
+              ),
+              const SizedBox(height: 32),
+
+              // ── EXPORT SINGOLI ──────────────────────────────────
+              const _SectionHeader(
+                icon: Icons.description_rounded,
+                title: 'Un file alla volta',
+                color: Colors.blue,
+              ),
+              for (final (kind, icon, title, subtitle) in _exports) ...[
+                const SizedBox(height: 10),
+                _ActionCard(
+                  icon: icon,
+                  title: title,
+                  subtitle: subtitle,
+                  color: Colors.blue,
+                  onTap: (card) => _export(card, [kind]),
                 ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.warning_amber_rounded,
-                        color: Colors.orange, size: 20),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'I dati importati sovrascrivono quelli esistenti con lo stesso ID.',
-                        style: TextStyle(color: Colors.orange, fontSize: 13),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              _ActionCard(
-                icon: Icons.people_alt_rounded,
-                title: 'Importa Giocatori',
-                subtitle: 'Seleziona players.csv dal tuo dispositivo',
-                color: Colors.orange,
-                onTap: () => _run(() async {
-                  final result = await _csvService.importPlayers();
-                  await _showImportResult(result, 'Giocatori');
-                }),
-              ),
-              const SizedBox(height: 10),
-              _ActionCard(
-                icon: Icons.stadium_rounded,
-                title: 'Importa Campi',
-                subtitle: 'Seleziona fields.csv dal tuo dispositivo',
-                color: Colors.orange,
-                onTap: () => _run(() async {
-                  final result = await _csvService.importFields();
-                  await _showImportResult(result, 'Campi');
-                }),
-              ),
-              const SizedBox(height: 10),
-              _ActionCard(
-                icon: Icons.emoji_events_rounded,
-                title: 'Importa Partite',
-                subtitle: 'Seleziona matches.csv dal tuo dispositivo',
-                color: Colors.orange,
-                onTap: () => _run(() async {
-                  final result = await _csvService.importMatches();
-                  await _showImportResult(result, 'Partite');
-                }),
-              ),
-              const SizedBox(height: 10),
-              _ActionCard(
-                icon: Icons.rate_review_rounded,
-                title: 'Importa Voti & Commenti',
-                subtitle:
-                    'Seleziona votes_comments.csv — richiede le partite già importate',
-                color: Colors.orange,
-                onTap: () => _run(() async {
-                  final result = await _csvService.importVotes();
-                  await _showImportResult(result, 'Voti');
-                }),
-              ),
-              const SizedBox(height: 10),
-              _ActionCard(
-                icon: Icons.directions_run_rounded,
-                title: 'Importa Allenamenti',
-                subtitle:
-                    'Seleziona trainings.csv — gli allenamenti già presenti vengono saltati',
-                color: Colors.orange,
-                onTap: () => _run(() async {
-                  final result = await _csvService.importTrainings();
-                  await _showImportResult(result, 'Allenamenti');
-                }),
-              ),
+              ],
             ],
           ),
 
@@ -279,12 +245,14 @@ class _SectionHeader extends StatelessWidget {
       children: [
         Icon(icon, color: color, size: 22),
         const SizedBox(width: 8),
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: color,
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
           ),
         ),
       ],
@@ -297,7 +265,9 @@ class _ActionCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final Color color;
-  final VoidCallback onTap;
+
+  /// Riceve il contesto della card.
+  final void Function(BuildContext card) onTap;
 
   const _ActionCard({
     required this.icon,
@@ -314,7 +284,7 @@ class _ActionCard extends StatelessWidget {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
+        onTap: () => onTap(context),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(
