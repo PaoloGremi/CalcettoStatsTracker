@@ -55,3 +55,27 @@ String? _validateDetails(RunDetails d, double km) {
   if (out(d.steps, RunLimits.steps)) return 'Numero di passi non valido';
   return null;
 }
+
+/// Perché il tempo di un allenamento è poco credibile.
+enum TimeDoubt { tooFast, tooSlow, tooLong }
+
+/// Dice se il tempo di [t] sembra un errore di battitura, per esempio secondi
+/// al posto dei minuti. Non è un errore di validazione: chi compila può
+/// confermarlo. I limiti sono larghi, non giudicano la prestazione.
+TimeDoubt? timeDoubtOf(Training t) {
+  final pace = t.type.hasDistance ? t.paceSecondsPerKm : null;
+  if (pace != null) {
+    final walk = t.type == TrainingType.walking;
+    final fastest = walk
+        ? 5 * 60
+        : t.distanceKm! < 1
+            ? 90 // uno scatto è più veloce di un chilometro intero
+            : 2 * 60 + 30;
+    if (pace < fastest) return TimeDoubt.tooFast;
+    if (pace > (walk ? 60 * 60 : 20 * 60)) return TimeDoubt.tooSlow;
+  }
+  if (t.type.hasDuration && (t.durationMinutes ?? 0) > 8 * 60) {
+    return TimeDoubt.tooLong;
+  }
+  return null;
+}

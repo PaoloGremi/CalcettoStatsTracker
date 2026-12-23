@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/util/date_formatters.dart';
 import '../../../../theme/app_theme.dart';
 import '../../domain/entities/training.dart';
+import '../../domain/training_validation.dart';
 import '../controllers/trainings_controller.dart';
 import '../training_format.dart';
 import '../widgets/pace_slider.dart';
@@ -34,6 +35,8 @@ class _TrainingFormPageState extends State<TrainingFormPage> {
 
   final _formKey = GlobalKey<FormState>();
   final _trackerKey = GlobalKey();
+  final _timeKey = GlobalKey();
+  final _durationKey = GlobalKey();
   late final String _id;
   late DateTime _date;
   late TrainingType _type;
@@ -225,6 +228,7 @@ class _TrainingFormPageState extends State<TrainingFormPage> {
       notes: _notes.text,
       details: details,
     ).normalized();
+    if (!await _confirmTime(training) || !mounted) return;
     setState(() => _saving = true);
     final message = await context.read<TrainingsController>().save(training);
     if (!mounted) return;
@@ -238,6 +242,58 @@ class _TrainingFormPageState extends State<TrainingFormPage> {
       _rememberTrackerOpen(training.details.hasTrackerData);
     }
     Navigator.of(context).maybePop(true);
+  }
+
+  /// Se il tempo sembra un errore di battitura chiede conferma; false se si
+  /// vuole correggerlo. Un allenamento già salvato così non lo richiede.
+  Future<bool> _confirmTime(Training t) async {
+    final doubt = timeDoubtOf(t);
+    final old = widget.initial;
+    final unchanged = old != null &&
+        old.type == t.type &&
+        old.distanceKm == t.distanceKm &&
+        old.runSeconds == t.runSeconds &&
+        old.durationMinutes == t.durationMinutes;
+    if (doubt == null || unchanged) return true;
+
+    final activity =
+        t.type == TrainingType.walking ? 'una camminata' : 'una corsa';
+    final written = doubt == TimeDoubt.tooLong
+        ? 'Hai scritto una durata di '
+            '${formatDurationWords(t.durationMinutes! * 60)}'
+        : 'Hai scritto ${formatKm(t.distanceKm!, decimals: 3)} km in '
+            '${formatDurationWords(t.runSeconds!)}, cioè '
+            '${formatPace(t.paceSecondsPerKm!)} al km';
+    final why = switch (doubt) {
+      TimeDoubt.tooFast => 'troppo veloce per $activity',
+      TimeDoubt.tooSlow => 'troppo lento per $activity',
+      TimeDoubt.tooLong => 'troppo per un allenamento',
+    };
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('Il tempo è giusto?'),
+        content: Text('$written: sembra $why.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text('Salva comunque',
+                  style: TextStyle(color: AppTheme.textSecondary))),
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Correggi')),
+        ],
+      ),
+    );
+    if (save == true) return true;
+    final field =
+        (doubt == TimeDoubt.tooLong ? _durationKey : _timeKey).currentContext;
+    if (field != null && field.mounted) {
+      Scrollable.ensureVisible(field,
+          alignment: 0.2, duration: const Duration(milliseconds: 250));
+    }
+    return false;
   }
 
   /// Porta in vista il primo campo da correggere: il modulo è più lungo dello
@@ -395,17 +451,20 @@ class _TrainingFormPageState extends State<TrainingFormPage> {
                   }),
                 ),
                 const SizedBox(height: 16),
-                DurationField(
-                  key: const Key('run_time_field'),
-                  title: _type == TrainingType.walking
-                      ? 'Tempo'
-                      : 'Tempo di corsa',
-                  seconds: _seconds,
-                  readOnly: _usesSplits,
-                  onChanged: (seconds) => setState(() {
-                    _seconds = seconds;
-                    _chosenPace = null;
-                  }),
+                KeyedSubtree(
+                  key: _timeKey,
+                  child: DurationField(
+                    key: const Key('run_time_field'),
+                    title: _type == TrainingType.walking
+                        ? 'Tempo'
+                        : 'Tempo di corsa',
+                    seconds: _seconds,
+                    readOnly: _usesSplits,
+                    onChanged: (seconds) => setState(() {
+                      _seconds = seconds;
+                      _chosenPace = null;
+                    }),
+                  ),
                 ),
                 if (_usesSplits || (_km != null && _seconds != null))
                   Padding(
@@ -426,13 +485,16 @@ class _TrainingFormPageState extends State<TrainingFormPage> {
               if (_type.hasDuration) ...[
                 _sectionTitle(
                     _type.hasTechnical ? 'Parte tecnica' : _type.label),
-                TextFormField(
-                  key: const Key('duration_field'),
-                  controller: _duration,
-                  keyboardType: TextInputType.number,
-                  decoration:
-                      const InputDecoration(labelText: 'Durata (minuti)'),
-                  validator: _validateDuration,
+                KeyedSubtree(
+                  key: _durationKey,
+                  child: TextFormField(
+                    key: const Key('duration_field'),
+                    controller: _duration,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        const InputDecoration(labelText: 'Durata (minuti)'),
+                    validator: _validateDuration,
+                  ),
                 ),
               ],
               if (_type.hasTechnical) ...[

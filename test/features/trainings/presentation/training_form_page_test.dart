@@ -259,6 +259,94 @@ void main() {
     verify(() => delete('m')).called(1);
   });
 
+  group('a time that is hard to believe', () {
+    const question = 'Il tempo è giusto?';
+
+    Future<void> tapSave(WidgetTester tester) async {
+      await tester.pumpAndSettle(); // il campo attivo si riporta in vista
+      await tester.ensureVisible(find.byKey(_saveButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(_saveButton));
+      await tester.pumpAndSettle();
+    }
+
+    setUp(() => when(() => save(any()))
+        .thenAnswer((_) async => Result.success(_mixed)));
+
+    Future<void> walkIn25Seconds(WidgetTester tester) async {
+      await pump(tester);
+      await tester.tap(find.text('Camminata'));
+      await tester.pump();
+      await _enterDistance(tester, '1,29');
+      await _enterTime(tester, '', '25');
+      await tapSave(tester);
+    }
+
+    testWidgets('asks first, and correcting saves nothing', (tester) async {
+      await walkIn25Seconds(tester);
+
+      expect(find.text(question), findsOneWidget);
+      expect(find.textContaining('1,29 km in 25 s'), findsWidgets);
+      expect(find.textContaining('0:19 al km'), findsOneWidget);
+      verifyNever(() => save(any()));
+
+      await tester.tap(find.text('Correggi'));
+      await tester.pumpAndSettle();
+      expect(find.text(question), findsNothing);
+      verifyNever(() => save(any()));
+      expect(_time(tester), '::25');
+      expect(find.byKey(_runTime).hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('can be saved anyway', (tester) async {
+      await walkIn25Seconds(tester);
+      await tester.tap(find.text('Salva comunque'));
+      await tester.pumpAndSettle();
+
+      final saved = verify(() => save(captureAny())).captured.single;
+      expect((saved as Training).runSeconds, 25);
+    });
+
+    testWidgets('a session of 15 hours is questioned too', (tester) async {
+      await pump(tester);
+      await tester.tap(find.text('Nuoto'));
+      await tester.pump();
+      await tester.enterText(find.byKey(_duration), '900');
+      await tapSave(tester);
+
+      expect(find.textContaining('15 h'), findsOneWidget);
+      verifyNever(() => save(any()));
+    });
+
+    testWidgets('editing only the notes does not ask again', (tester) async {
+      final odd = Training(
+        id: 'w',
+        date: DateTime(2026, 10, 22),
+        type: TrainingType.walking,
+        distanceKm: 1.29,
+        runSeconds: 25,
+      );
+      await pump(tester, initial: odd);
+      await tapSave(tester);
+
+      expect(find.text(question), findsNothing);
+      verify(() => save(any())).called(1);
+    });
+
+    testWidgets('the question fits at 320 px with text scale 2',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await walkIn25Seconds(tester);
+
+      expect(find.text(question), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('pace and optional data', () {
     Slider slider(WidgetTester tester, String key) => tester.widget<Slider>(find
         .descendant(of: find.byKey(Key(key)), matching: find.byType(Slider)));
