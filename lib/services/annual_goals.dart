@@ -218,6 +218,16 @@ class AnnualGoals {
     return steps;
   }
 
+  /// Avviso se [kind] chiede più partite di quelle in obiettivo: vittorie e
+  /// MVP sono al massimo uno a partita. [played] sono le partite già giocate,
+  /// che possono aver superato l'obiettivo.
+  static String? outOfReach(AnnualGoalKind kind,
+      {required int target, required int matches, required int played}) {
+    if (kind != AnnualGoalKind.wins && kind != AnnualGoalKind.mvp) return null;
+    if (matches <= 0 || target <= matches || target <= played) return null;
+    return 'Servono almeno $target partite, ma ne hai in obiettivo $matches.';
+  }
+
   /// Circa il 10% in più dell'anno scorso, a multipli di 5 dai 20 in su.
   static int? suggestionFor(int lastYear) {
     if (lastYear <= 0) return null;

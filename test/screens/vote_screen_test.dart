@@ -7,16 +7,20 @@ import 'package:calcetto_tracker/models/player_model.dart';
 import 'package:calcetto_tracker/screens/new_match_screen.dart';
 import 'package:calcetto_tracker/screens/vote_screen.dart';
 import 'package:calcetto_tracker/services/data_service.dart';
+import 'package:calcetto_tracker/widgets/match_form_fields.dart';
 import 'package:calcetto_tracker/widgets/team_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   late Directory tempDir;
   late DataService dataService;
+
+  setUpAll(() => initializeDateFormatting('it_IT', null));
 
   // Hive fa I/O reale: va eseguito fuori dalla fake-async zone dei widget test.
   Future<void> setUpHive(WidgetTester tester) => tester.runAsync(() async {
@@ -88,6 +92,11 @@ void main() {
   Future<void> save(WidgetTester tester) async {
     final button = find.text('SALVA VOTI, GOL E COMMENTI');
     await tester.runAsync(() => tester.tap(button));
+    await tester.pumpAndSettle();
+    final confirm = find.text('Salva comunque'); // gol non tutti assegnati
+    if (confirm.evaluate().isNotEmpty) {
+      await tester.runAsync(() => tester.tap(confirm));
+    }
     for (var i = 0; i < 200 && button.evaluate().isNotEmpty; i++) {
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)));
@@ -140,7 +149,7 @@ void main() {
     await save(tester);
 
     expect(HiveBoxes.matchesBox.get('m1')!.goals['p1'], 3);
-    expect(HiveBoxes.matchesBox.get('m1')!.votes['p1'], 5.0);
+    expect(HiveBoxes.matchesBox.get('m1')!.votes, isEmpty);
     expect(HiveBoxes.matchesBox.get('m2')!.goals['p1'], 2);
     expect(HiveBoxes.playersBox.get('p1')!.totalGoals, 5);
 
@@ -258,6 +267,12 @@ void main() {
             .toList();
         teams[0].onToggle('p1', true);
         teams[1].onToggle('p2', true);
+        final now = DateTime.now();
+        tester
+            .widget<MatchDateField>(find.byType(MatchDateField))
+            .onChanged(DateTime(now.year));
+        await tester.enterText(find.byKey(const Key('score_a_field')), '0');
+        await tester.enterText(find.byKey(const Key('score_b_field')), '0');
         await tester.pump();
         await tester
             .runAsync(() => tester.tap(find.text('SALVA E VOTA GIOCATORI')));

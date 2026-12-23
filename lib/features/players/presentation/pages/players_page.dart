@@ -65,7 +65,10 @@ class PlayersView extends StatelessWidget {
     final result = await showDialog<PlayerFormResult>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => PlayerFormDialog(pickImage: _pickAndCopyImage),
+      builder: (_) => PlayerFormDialog(
+        pickImage: _pickAndCopyImage,
+        otherNames: [for (final p in controller.players) p.name],
+      ),
     );
     if (result == null) return;
 
@@ -82,8 +85,14 @@ class PlayersView extends StatelessWidget {
     final result = await showDialog<PlayerFormResult>(
       context: context,
       barrierDismissible: false,
-      builder: (_) =>
-          PlayerFormDialog(pickImage: _pickAndCopyImage, initialPlayer: player),
+      builder: (_) => PlayerFormDialog(
+        pickImage: _pickAndCopyImage,
+        initialPlayer: player,
+        otherNames: [
+          for (final p in controller.players)
+            if (p.id != player.id) p.name,
+        ],
+      ),
     );
     if (result == null) return;
 

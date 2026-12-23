@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../../../theme/app_theme.dart';
+import '../../../../widgets/confirm_doubts.dart';
 import '../../../../widgets/player_avatar.dart';
 import '../../domain/entities/player.dart';
 
@@ -25,12 +26,16 @@ class PlayerFormDialog extends StatefulWidget {
   const PlayerFormDialog({
     required this.pickImage,
     this.initialPlayer,
+    this.otherNames = const [],
     super.key,
   });
 
   /// Se non null, il dialog si apre in modalità "modifica" precompilato
   /// con questi valori; altrimenti è in modalità "nuovo giocatore".
   final Player? initialPlayer;
+
+  /// Nomi degli altri giocatori: con un nome già usato si chiede conferma.
+  final List<String> otherNames;
 
   /// Apre il picker di sistema e copia l'immagine scelta nella cartella
   /// documenti dell'app, ritornando il path locale. Iniettata dal
@@ -69,10 +74,20 @@ class _PlayerFormDialogState extends State<PlayerFormDialog> {
     setState(() => _pickedImagePath = copied);
   }
 
-  void _confirm() {
+  Future<void> _confirm() async {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) return;
     if (!_isEdit && _selectedRole == null) return;
+
+    String key(String s) => s.trim().toLowerCase();
+    final taken = key(name) != key(widget.initialPlayer?.name ?? '') &&
+        widget.otherNames.any((n) => key(n) == key(name));
+    if (!await confirmDoubts(context, [
+      if (taken) 'C\'è già un giocatore di nome "$name".',
+    ])) {
+      return;
+    }
+    if (!mounted) return;
 
     Navigator.pop(
       context,

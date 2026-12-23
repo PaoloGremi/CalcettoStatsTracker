@@ -280,6 +280,24 @@ void main() {
       await tearDownData(tester);
     });
 
+    testWidgets('warns when a goal needs more matches than planned',
+        (tester) async {
+      await setUpData(tester, prefs: {
+        'main_player_id': 'me',
+        'goal_${DateTime.now().year}_matches': 12,
+        'goal_${DateTime.now().year}_wins': 25,
+      });
+      await pump(tester);
+      final warning =
+          find.text('Servono almeno 25 partite, ma ne hai in obiettivo 12.');
+      expect(warning, findsOneWidget);
+
+      await tester.enterText(find.widgetWithText(TextField, '12'), '30');
+      await tester.pump();
+      expect(warning, findsNothing);
+      await tearDownData(tester);
+    });
+
     testWidgets('festive decorations switch applies at once', (tester) async {
       await setUpData(tester);
       await pump(tester);

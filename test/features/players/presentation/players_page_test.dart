@@ -152,6 +152,45 @@ void main() {
     expect(captured[2], 'A');
   });
 
+  testWidgets('a name already taken asks for confirmation', (tester) async {
+    when(() => getAllPlayers())
+        .thenAnswer((_) async => Result.success(const [_mario, _luigi]));
+    when(() => addPlayer(
+          name: any(named: 'name'),
+          icon: any(named: 'icon'),
+          role: any(named: 'role'),
+          imagePath: any(named: 'imagePath'),
+        )).thenAnswer((_) async => Result.success(_mario));
+    await controller.load();
+    await tester.pumpWidget(wrap(const PlayersView()));
+    await tester.tap(find.byIcon(Icons.person_add_rounded));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(AlertDialog), matching: find.byType(TextField)),
+        ' mario ');
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A — Attaccante').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AGGIUNGI'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('C\'è già un giocatore'), findsOneWidget);
+
+    await tester.tap(find.text('Correggi'));
+    await tester.pumpAndSettle();
+    expect(find.text('NUOVO GIOCATORE'), findsOneWidget);
+    await tester.tap(find.text('AGGIUNGI'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Salva comunque'));
+    await tester.pumpAndSettle();
+    verify(() => addPlayer(
+        name: 'mario',
+        icon: any(named: 'icon'),
+        role: 'A',
+        imagePath: any(named: 'imagePath'))).called(1);
+  });
+
   group('roster layout', () {
     const roster = [
       Player(id: 'p1', name: 'Mario', role: 'A', icon: 'star', mvpCount: 3),

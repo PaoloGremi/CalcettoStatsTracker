@@ -450,6 +450,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             total: lastYear?[k] ?? 0,
                             controller: _goalCtrls[k]!,
                           ),
+                          _GoalWarning(
+                            kind: k,
+                            target: _goalCtrls[k]!,
+                            matches: _goalCtrls[AnnualGoalKind.matches]!,
+                            played: thisYear?[AnnualGoalKind.matches] ?? 0,
+                          ),
                         ],
                       ],
                     ),
@@ -675,6 +681,48 @@ class _GoalSuggestion extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Avvisa, mentre si scrive, se un obiettivo richiede più partite di quelle
+/// messe in obiettivo. Non impedisce di salvare.
+class _GoalWarning extends StatelessWidget {
+  const _GoalWarning({
+    required this.kind,
+    required this.target,
+    required this.matches,
+    required this.played,
+  });
+
+  final AnnualGoalKind kind;
+  final TextEditingController target, matches;
+  final int played;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([target, matches]),
+        builder: (context, _) {
+          final warning = AnnualGoals.outOfReach(kind,
+              target: int.tryParse(target.text) ?? 0,
+              matches: int.tryParse(matches.text) ?? 0,
+              played: played);
+          if (warning == null) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(left: 30, top: 4, bottom: 4),
+            child: Row(
+              children: [
+                Icon(Icons.warning_amber_rounded,
+                    size: 16, color: AppTheme.accentOrange),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(warning,
+                      style: TextStyle(
+                          color: AppTheme.accentOrange, fontSize: 12)),
+                ),
+              ],
+            ),
+          );
+        },
+      );
 }
 
 const _monthsIt = [

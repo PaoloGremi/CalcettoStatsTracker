@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../../core/util/date_formatters.dart';
 import '../../../../theme/app_theme.dart';
+import '../../../../widgets/confirm_doubts.dart';
 import '../../domain/entities/training.dart';
 import '../../domain/training_validation.dart';
 import '../controllers/trainings_controller.dart';
@@ -35,6 +36,7 @@ class _TrainingFormPageState extends State<TrainingFormPage> {
 
   final _formKey = GlobalKey<FormState>();
   final _trackerKey = GlobalKey();
+  final _distanceKey = GlobalKey();
   final _timeKey = GlobalKey();
   final _durationKey = GlobalKey();
   late final String _id;
@@ -228,7 +230,7 @@ class _TrainingFormPageState extends State<TrainingFormPage> {
       notes: _notes.text,
       details: details,
     ).normalized();
-    if (!await _confirmTime(training) || !mounted) return;
+    if (!await _confirm(training) || !mounted) return;
     setState(() => _saving = true);
     final message = await context.read<TrainingsController>().save(training);
     if (!mounted) return;
@@ -244,56 +246,57 @@ class _TrainingFormPageState extends State<TrainingFormPage> {
     Navigator.of(context).maybePop(true);
   }
 
-  /// Se il tempo sembra un errore di battitura chiede conferma; false se si
-  /// vuole correggerlo. Un allenamento già salvato così non lo richiede.
-  Future<bool> _confirmTime(Training t) async {
-    final doubt = timeDoubtOf(t);
-    final old = widget.initial;
-    final unchanged = old != null &&
-        old.type == t.type &&
-        old.distanceKm == t.distanceKm &&
-        old.runSeconds == t.runSeconds &&
-        old.durationMinutes == t.durationMinutes;
-    if (doubt == null || unchanged) return true;
-
-    final activity =
-        t.type == TrainingType.walking ? 'una camminata' : 'una corsa';
-    final written = doubt == TimeDoubt.tooLong
-        ? 'Hai scritto una durata di '
-            '${formatDurationWords(t.durationMinutes! * 60)}'
-        : 'Hai scritto ${formatKm(t.distanceKm!, decimals: 3)} km in '
-            '${formatDurationWords(t.runSeconds!)}, cioè '
-            '${formatPace(t.paceSecondsPerKm!)} al km';
-    final why = switch (doubt) {
-      TimeDoubt.tooFast => 'troppo veloce per $activity',
-      TimeDoubt.tooSlow => 'troppo lento per $activity',
-      TimeDoubt.tooLong => 'troppo per un allenamento',
-    };
-    final save = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: const Text('Il tempo è giusto?'),
-        content: Text('$written: sembra $why.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text('Salva comunque',
-                  style: TextStyle(color: AppTheme.textSecondary))),
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Correggi')),
-        ],
-      ),
-    );
-    if (save == true) return true;
-    final field =
-        (doubt == TimeDoubt.tooLong ? _durationKey : _timeKey).currentContext;
+  /// Chiede conferma di ciò che sembra un errore di battitura; false se si
+  /// vuole correggere, e allora porta al campo del primo dubbio.
+  Future<bool> _confirm(Training t) async {
+    final doubts = trainingDoubtsOf(t,
+        old: widget.initial,
+        others: context.read<TrainingsController>().trainings);
+    if (await confirmDoubts(
+        context, [for (final d in doubts) _describe(d, t)])) {
+      return true;
+    }
+    if (!mounted) return false;
+    if (doubts.first == TrainingDoubt.stepsMismatch) {
+      setState(() => _trackerOpen = true);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    final field = switch (doubts.first) {
+      TrainingDoubt.tooFast || TrainingDoubt.tooSlow => _timeKey,
+      TrainingDoubt.tooLong => _durationKey,
+      TrainingDoubt.tooFar => _distanceKey,
+      TrainingDoubt.stepsMismatch => _trackerKey,
+      TrainingDoubt.duplicate => null,
+    }
+        ?.currentContext;
     if (field != null && field.mounted) {
       Scrollable.ensureVisible(field,
           alignment: 0.2, duration: const Duration(milliseconds: 250));
     }
     return false;
+  }
+
+  static String _describe(TrainingDoubt doubt, Training t) {
+    final activity =
+        t.type == TrainingType.walking ? 'una camminata' : 'una corsa';
+    String km() => '${formatKm(t.distanceKm!, decimals: 3)} km';
+    String pace() => 'Hai scritto ${km()} in '
+        '${formatDurationWords(t.runSeconds!)}, cioè '
+        '${formatPace(t.paceSecondsPerKm!)} al km';
+    return switch (doubt) {
+      TrainingDoubt.tooFast => '${pace()}: sembra troppo veloce per $activity.',
+      TrainingDoubt.tooSlow => '${pace()}: sembra troppo lento per $activity.',
+      TrainingDoubt.tooLong => 'Hai scritto una durata di '
+          '${formatDurationWords(t.durationMinutes! * 60)}: sembra troppo per '
+          'un allenamento.',
+      TrainingDoubt.tooFar => 'Hai scritto ${km()}: è una distanza molto alta.',
+      TrainingDoubt.stepsMismatch =>
+        'Hai scritto ${t.details.steps} passi in ${km()}: i due numeri non '
+            'vanno d\'accordo.',
+      TrainingDoubt.duplicate => 'C\'è già un allenamento uguale il '
+          '${formatDayMonthYear(t.date)}: stesso tipo e stessa '
+          '${t.type.hasDistance ? 'distanza' : 'durata'}.',
+    };
   }
 
   /// Porta in vista il primo campo da correggere: il modulo è più lungo dello
@@ -442,13 +445,16 @@ class _TrainingFormPageState extends State<TrainingFormPage> {
               if (_type.hasDistance) ...[
                 _sectionTitle(
                     _type == TrainingType.walking ? 'Camminata' : 'Corsa'),
-                DistanceField(
-                  key: const Key('distance_field'),
-                  initialKm: _km,
-                  onChanged: (km) => setState(() {
-                    _km = km;
-                    _syncTime();
-                  }),
+                KeyedSubtree(
+                  key: _distanceKey,
+                  child: DistanceField(
+                    key: const Key('distance_field'),
+                    initialKm: _km,
+                    onChanged: (km) => setState(() {
+                      _km = km;
+                      _syncTime();
+                    }),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 KeyedSubtree(

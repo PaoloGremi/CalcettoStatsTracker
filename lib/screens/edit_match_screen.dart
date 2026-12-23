@@ -2,12 +2,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
-import '../core/util/date_formatters.dart';
+import '../core/util/player_lookup.dart';
 import '../models/match_model.dart';
 import '../models/player_model.dart';
 import '../services/data_service.dart';
+import '../services/match_checks.dart';
+import '../widgets/confirm_doubts.dart';
 import '../widgets/fifa_card.dart';
-import '../widgets/player_avatar.dart';
+import '../widgets/match_form_fields.dart';
 import '../widgets/team_selector.dart';
 import '../theme/app_theme.dart';
 import 'vote_screen.dart';
@@ -24,8 +26,6 @@ class EditMatchScreen extends StatefulWidget {
 class _EditMatchScreenState extends State<EditMatchScreen> {
   late final Map<String, bool> selectedA;
   late final Map<String, bool> selectedB;
-  late int scoreA;
-  late int scoreB;
   late String? fieldId;
   late DateTime selectedDateTime;
   late String? mvpPlayerId;
@@ -33,6 +33,9 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
   late String? bestGoalPlayerId;
   late final TextEditingController _scoreACtrl;
   late final TextEditingController _scoreBCtrl;
+  final _scroll = ScrollController();
+  bool _showErrors = false;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -42,12 +45,8 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
     selectedA = {for (final id in m.teamA) id: true};
     selectedB = {for (final id in m.teamB) id: true};
     // Pre-popola punteggio
-    scoreA = m.scoreA;
-    scoreB = m.scoreB;
-    _scoreACtrl =
-        TextEditingController(text: m.scoreA > 0 ? '${m.scoreA}' : '');
-    _scoreBCtrl =
-        TextEditingController(text: m.scoreB > 0 ? '${m.scoreB}' : '');
+    _scoreACtrl = TextEditingController(text: '${m.scoreA}');
+    _scoreBCtrl = TextEditingController(text: '${m.scoreB}');
     // Pre-popola campo e data
     fieldId = m.fieldLocation.isNotEmpty ? m.fieldLocation : null;
     selectedDateTime = m.date;
@@ -61,6 +60,7 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
   void dispose() {
     _scoreACtrl.dispose();
     _scoreBCtrl.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -70,6 +70,68 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
       ...selectedB.entries.where((e) => e.value).map((e) => e.key),
     };
     return allPlayers.where((p) => selectedIds.contains(p.id)).toList();
+  }
+
+  /// Premio salvato per chi non era in rosa, vuoto se era in rosa.
+  String _former(String award) {
+    final m = widget.match;
+    return m.teamA.contains(award) || m.teamB.contains(award) ? '' : award;
+  }
+
+  /// La data già salvata non si ricontrolla: conta solo se la si cambia.
+  String? get _dateError => selectedDateTime == widget.match.date
+      ? null
+      : MatchChecks.dateError(selectedDateTime, DateTime.now());
+
+  /// Gol assegnati in più rispetto al risultato scritto, se la modifica
+  /// peggiora le cose: si sistemano solo rivotando.
+  String? _excessError(MatchModel updated) {
+    final excess = MatchChecks.excessGoals(updated);
+    if (excess <= MatchChecks.excessGoals(widget.match)) return null;
+    return 'I giocatori hanno $excess gol in più di questo risultato: '
+        'correggilo, oppure salva e rivota per toglierli.';
+  }
+
+  Future<void> _save(DataService data, MatchModel updated,
+      {required bool revote}) async {
+    if (_saving) return;
+    if (_dateError != null ||
+        MatchChecks.scoreError(_scoreACtrl.text) != null ||
+        MatchChecks.scoreError(_scoreBCtrl.text) != null ||
+        (!revote && _excessError(updated) != null)) {
+      setState(() => _showErrors = true);
+      _scroll.animateTo(0,
+          duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      return;
+    }
+    _saving = true;
+    try {
+      final old = widget.match;
+      final doubts = [
+        ...MatchChecks.doubts(updated, old: old, all: data.getAllMatches()),
+        // Rivotando, i marcatori si controllano alla fine dei voti.
+        if (!revote)
+          ...MatchChecks.goalDoubts(updated,
+              old: old, nameOf: resolvePlayerName),
+      ];
+      if (!await confirmDoubts(context, doubts) || !mounted) return;
+
+      // Con gol di troppo la partita si salva solo insieme ai voti corretti.
+      final saveNow = !revote || MatchChecks.excessGoals(updated) == 0;
+      if (saveNow) await data.updateMatch(updated);
+      if (!mounted) return;
+      if (revote) {
+        final voted = await Navigator.push<bool>(
+          context,
+          MaterialPageRoute(
+              builder: (_) => VoteScreen(match: updated, previous: old)),
+        );
+        if (!mounted || (!saveNow && voted != true)) return;
+      }
+      Navigator.pop(context);
+    } finally {
+      _saving = false;
+    }
   }
 
   @override
@@ -104,19 +166,47 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
     final canSave = teamAIds.isNotEmpty && teamBIds.isNotEmpty;
     final participatingPlayers = _selectedPlayers(allPlayers);
 
-    // Se MVP/Hustle/BestGoal non sono più nella partita, resetta
+    // Se MVP/Hustle/BestGoal non sono più nella partita, resetta. Un premio
+    // che era già di chi non è in rosa resta finché non lo si cambia.
+    final formerMvp = _former(widget.match.mvp);
+    final formerHustle = _former(widget.match.hustlePlayer);
+    final formerBestGoal = _former(widget.match.bestGoalPlayer);
     if (mvpPlayerId != null &&
+        mvpPlayerId != formerMvp &&
         !participatingPlayers.any((p) => p.id == mvpPlayerId)) {
       mvpPlayerId = null;
     }
     if (hustlePlayerId != null &&
+        hustlePlayerId != formerHustle &&
         !participatingPlayers.any((p) => p.id == hustlePlayerId)) {
       hustlePlayerId = null;
     }
     if (bestGoalPlayerId != null &&
+        bestGoalPlayerId != formerBestGoal &&
         !participatingPlayers.any((p) => p.id == bestGoalPlayerId)) {
       bestGoalPlayerId = null;
     }
+
+    final roster = [...teamAIds, ...teamBIds];
+    final updated = MatchModel(
+      id: widget.match.id,
+      date: selectedDateTime,
+      teamA: teamAIds,
+      teamB: teamBIds,
+      scoreA: int.tryParse(_scoreACtrl.text) ?? 0,
+      scoreB: int.tryParse(_scoreBCtrl.text) ?? 0,
+      votes: MatchChecks.onlyRoster(widget.match.votes, roster),
+      comments: MatchChecks.onlyRoster(widget.match.comments, roster),
+      goals: MatchChecks.onlyRoster(widget.match.goals, roster),
+      fieldLocation: fieldLocation,
+      mvp: mvpPlayerId ?? '',
+      hustlePlayer: hustlePlayerId ?? '',
+      bestGoalPlayer: bestGoalPlayerId ?? '',
+    );
+    final errorA =
+        _showErrors ? MatchChecks.scoreError(_scoreACtrl.text) : null;
+    final errorB =
+        _showErrors ? MatchChecks.scoreError(_scoreBCtrl.text) : null;
 
     return Scaffold(
       backgroundColor: AppTheme.bg,
@@ -129,6 +219,7 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
         ),
       ),
       body: ListView(
+        controller: _scroll,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
         children: [
           // ── CAMPO ─────────────────────────────────────────────
@@ -274,74 +365,23 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
 
           // ── DATA E ORA ────────────────────────────────────────
           const FifaSectionHeader('Data e Ora'),
-          FifaCard(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: () async {
-                final date = await showDatePicker(
-                  context: context,
-                  initialDate: selectedDateTime,
-                  firstDate: DateTime(2020),
-                  lastDate: DateTime(2100),
-                );
-                if (date == null || !mounted) return;
-                final time = await showTimePicker(
-                    context: context, // ignore: use_build_context_synchronously
-                    initialTime: TimeOfDay.fromDateTime(selectedDateTime));
-                if (time == null || !mounted) return;
-                setState(() {
-                  selectedDateTime = DateTime(
-                      date.year, date.month, date.day, time.hour, time.minute);
-                });
-              },
-              child: Row(
-                children: [
-                  Icon(Icons.calendar_today_rounded,
-                      color: AppTheme.accentGreen, size: 20),
-                  const SizedBox(width: 12),
-                  Text(
-                    formatFullDateTime(selectedDateTime),
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const Spacer(),
-                  Icon(Icons.chevron_right,
-                      color: AppTheme.textMuted, size: 18),
-                ],
-              ),
-            ),
+          MatchDateField(
+            value: selectedDateTime,
+            error: _dateError,
+            onChanged: (d) => setState(() => selectedDateTime = d),
           ),
 
           // ── PUNTEGGIO ─────────────────────────────────────────
           const FifaSectionHeader('Punteggio Finale'),
-          FifaCard(
-            child: Row(
-              children: [
-                Expanded(
-                  child: _ScoreInput(
-                    label: 'BIANCHI',
-                    controller: _scoreACtrl,
-                    onChanged: (v) => scoreA = int.tryParse(v) ?? 0,
-                  ),
-                ),
-                Container(
-                  width: 1,
-                  height: 50,
-                  color: AppTheme.border,
-                  margin: const EdgeInsets.symmetric(horizontal: 16),
-                ),
-                Expanded(
-                  child: _ScoreInput(
-                    label: 'COLORATI',
-                    controller: _scoreBCtrl,
-                    onChanged: (v) => scoreB = int.tryParse(v) ?? 0,
-                  ),
-                ),
-              ],
-            ),
+          MatchScoreFields(
+            scoreA: _scoreACtrl,
+            scoreB: _scoreBCtrl,
+            errorA: errorA,
+            errorB: errorB,
+            error: _showErrors && errorA == null && errorB == null
+                ? _excessError(updated)
+                : null,
+            onChanged: () => setState(() {}),
           ),
 
           // ── SQUADRA BIANCA ────────────────────────────────────
@@ -383,30 +423,33 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
                   )
                 : Column(
                     children: [
-                      _AwardDropdown(
+                      AwardDropdown(
                         emoji: '👑',
                         label: 'MVP DELLA PARTITA',
                         accentColor: AppTheme.accentGold,
                         players: participatingPlayers,
                         selectedId: mvpPlayerId,
+                        former: formerMvp,
                         onChanged: (id) => setState(() => mvpPlayerId = id),
                       ),
                       const FifaDivider(),
-                      _AwardDropdown(
+                      AwardDropdown(
                         emoji: '🔥',
                         label: 'GIOCATORE PIÙ COMBATTIVO',
                         accentColor: AppTheme.accentOrange,
                         players: participatingPlayers,
                         selectedId: hustlePlayerId,
+                        former: formerHustle,
                         onChanged: (id) => setState(() => hustlePlayerId = id),
                       ),
                       const FifaDivider(),
-                      _AwardDropdown(
+                      AwardDropdown(
                         emoji: '⚽',
                         label: 'BEST GOAL',
                         accentColor: AppTheme.accentGreen,
                         players: participatingPlayers,
                         selectedId: bestGoalPlayerId,
+                        former: formerBestGoal,
                         onChanged: (id) =>
                             setState(() => bestGoalPlayerId = id),
                       ),
@@ -436,35 +479,8 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
           children: [
             // Bottone salva e rivota
             ElevatedButton(
-              onPressed: canSave
-                  ? () async {
-                      final updated = MatchModel(
-                        id: widget.match.id,
-                        date: selectedDateTime,
-                        teamA: teamAIds,
-                        teamB: teamBIds,
-                        scoreA: scoreA,
-                        scoreB: scoreB,
-                        votes: widget.match.votes,
-                        comments: widget.match.comments,
-                        goals: widget.match.goals,
-                        fieldLocation: fieldLocation,
-                        mvp: mvpPlayerId ?? '',
-                        hustlePlayer: hustlePlayerId ?? '',
-                        bestGoalPlayer: bestGoalPlayerId ?? '',
-                      );
-                      await data.updateMatch(updated);
-                      if (!mounted) return;
-                      Navigator.push(
-                        context, // ignore: use_build_context_synchronously
-                        MaterialPageRoute(
-                            builder: (_) => VoteScreen(match: updated)),
-                      ).then((_) {
-                        // ignore: use_build_context_synchronously
-                        if (mounted) Navigator.pop(context);
-                      });
-                    }
-                  : null,
+              onPressed:
+                  canSave ? () => _save(data, updated, revote: true) : null,
               style: ElevatedButton.styleFrom(
                 backgroundColor:
                     canSave ? AppTheme.accentGold : AppTheme.border,
@@ -475,36 +491,17 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
                 children: [
                   Icon(Icons.how_to_vote_rounded, size: 18),
                   SizedBox(width: 8),
-                  Text('SALVA E RIVOTA GIOCATORI'),
+                  Flexible(
+                      child: Text('SALVA E RIVOTA GIOCATORI',
+                          textAlign: TextAlign.center)),
                 ],
               ),
             ),
             const SizedBox(height: 8),
             // Bottone salva senza revotare
             OutlinedButton(
-              onPressed: canSave
-                  ? () async {
-                      final updated = MatchModel(
-                        id: widget.match.id,
-                        date: selectedDateTime,
-                        teamA: teamAIds,
-                        teamB: teamBIds,
-                        scoreA: scoreA,
-                        scoreB: scoreB,
-                        votes: widget.match.votes,
-                        comments: widget.match.comments,
-                        goals: widget.match.goals,
-                        fieldLocation: fieldLocation,
-                        mvp: mvpPlayerId ?? '',
-                        hustlePlayer: hustlePlayerId ?? '',
-                        bestGoalPlayer: bestGoalPlayerId ?? '',
-                      );
-                      await data.updateMatch(updated);
-                      if (!mounted) return;
-                      // ignore: use_build_context_synchronously
-                      Navigator.pop(context);
-                    }
-                  : null,
+              onPressed:
+                  canSave ? () => _save(data, updated, revote: false) : null,
               style: OutlinedButton.styleFrom(
                 foregroundColor:
                     canSave ? AppTheme.textPrimary : AppTheme.textMuted,
@@ -517,7 +514,9 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
                 children: [
                   Icon(Icons.save_rounded, size: 18),
                   SizedBox(width: 8),
-                  Text('SALVA SENZA REVOTARE'),
+                  Flexible(
+                      child: Text('SALVA SENZA REVOTARE',
+                          textAlign: TextAlign.center)),
                 ],
               ),
             ),
@@ -526,126 +525,4 @@ class _EditMatchScreenState extends State<EditMatchScreen> {
       ),
     );
   }
-}
-
-// ─────────────────────────────────────────────────────────────
-// Dropdown per assegnare MVP / Combattivo / Best Goal
-// ─────────────────────────────────────────────────────────────
-
-class _AwardDropdown extends StatelessWidget {
-  final String emoji;
-  final String label;
-  final Color accentColor;
-  final List<PlayerModel> players;
-  final String? selectedId;
-  final ValueChanged<String?> onChanged;
-
-  const _AwardDropdown({
-    required this.emoji,
-    required this.label,
-    required this.accentColor,
-    required this.players,
-    required this.selectedId,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Text(emoji, style: const TextStyle(fontSize: 22)),
-        const SizedBox(width: 12),
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            initialValue: selectedId,
-            dropdownColor: AppTheme.surfaceAlt,
-            decoration: InputDecoration(
-              labelText: label,
-              labelStyle: TextStyle(
-                color: accentColor.withValues(alpha: 0.7),
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.5,
-              ),
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              contentPadding: EdgeInsets.zero,
-            ),
-            hint: Text('— Nessuno —',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
-            items: [
-              DropdownMenuItem<String>(
-                value: null,
-                child: Text('— Nessuno —',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
-              ),
-              ...players.map((p) => DropdownMenuItem<String>(
-                    value: p.id,
-                    child: Row(
-                      children: [
-                        PlayerAvatar(
-                            name: p.name,
-                            icon: p.icon,
-                            imagePath: p.imagePath,
-                            radius: 12),
-                        const SizedBox(width: 8),
-                        Text(
-                          p.name,
-                          style: TextStyle(
-                              color: AppTheme.textPrimary,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700),
-                        ),
-                      ],
-                    ),
-                  )),
-            ],
-            onChanged: onChanged,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-// Widget locali riutilizzati
-// ─────────────────────────────────────────────────────────────
-
-class _ScoreInput extends StatelessWidget {
-  final String label;
-  final TextEditingController controller;
-  final ValueChanged<String> onChanged;
-  const _ScoreInput(
-      {required this.label, required this.controller, required this.onChanged});
-
-  @override
-  Widget build(BuildContext context) => Column(
-        children: [
-          FifaLabel(label, color: AppTheme.textSecondary),
-          const SizedBox(height: 8),
-          TextField(
-            controller: controller,
-            keyboardType: TextInputType.number,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-                color: AppTheme.textPrimary,
-                fontSize: 28,
-                fontWeight: FontWeight.w900),
-            onChanged: onChanged,
-            decoration: InputDecoration(
-              hintText: '0',
-              hintStyle: TextStyle(
-                  color: AppTheme.textMuted,
-                  fontSize: 28,
-                  fontWeight: FontWeight.w900),
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              contentPadding: EdgeInsets.zero,
-            ),
-          ),
-        ],
-      );
 }

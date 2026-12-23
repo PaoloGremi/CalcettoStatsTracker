@@ -20,7 +20,6 @@ dart run build_runner build --delete-conflicting-outputs  # regenerate Hive adap
 - These two layers coexist intentionally. Do not collapse them.
 - **`lib/features/trainings/`** — personal training log (running/walking/technical/mixed/swimming; walking has its own records and never counts toward run records — use `TrainingType.countsAsRun`; swimming records only a duration — use `hasDistance`/`hasDuration`/`hasTechnical`, never compare against a single type), also Clean Architecture. Unlike players it has **no link to `DataService`**: the repository writes straight to `HiveBoxes.trainingsBox`. Stats live in the pure `TrainingStats` class; `TrainingsController` is a get_it factory (the home screen owns one, shared with the + sheet and `TrainingsPage`).
   - Optional run/walk data live in `RunDetails` (nullable Hive fields 8–17, extra CSV columns: append new ones at the end, older files must still import). `kmPaces` holds seconds **per km** for each of `stretchLengths(distanceKm)`; when present, `runSeconds` is always their sum (`Training.normalized()`).
-  - `validateTraining` blocks a save; `timeDoubtOf` only flags an implausible time (e.g. seconds typed as minutes) and the form asks for confirmation. CSV import never applies it.
 - **`lib/features/calendar/`** — calendar of matches + trainings (year picker, 12 months scrolled vertically, fixed day panel at the bottom), opened from the home player card. `ActivityCalendar` (pure) groups by day and keeps only the main player's matches; `ActivityCalendarPage` takes matches as a list (home wraps it in `Consumer<DataService>`) and reuses the home `TrainingsController`. Separate from the legacy match-only `CalendarMatchScreen` reached from history.
 
 ## Annual goals
@@ -34,6 +33,12 @@ Mutations (`add`/`update`/`delete`) in [`PlayerRepositoryImpl`](lib/features/pla
 `deletePlayer` in `DataService` also does referential cleanup (removes player from match rosters, votes, goals). Reimplementing delete in the repository without calling `DataService.deletePlayer` would leave orphaned references.
 
 `deleteField` rewrites `fieldLocation` of that field's matches from the id to the field's **name**. So `fieldLocation` is an id, a free label or `'Other'`: show it with `matchLocationLabel`, and never blank it just because no field has that id (`EditMatchScreen` keeps it on save).
+
+## Input checks
+- Impossible data blocks the save with an error next to the field; merely odd data goes through [`confirmDoubts`](lib/widgets/confirm_doubts.dart), one dialog listing every doubt. Rules are pure: [`MatchChecks`](lib/services/match_checks.dart) for matches, `validateTraining` (errors) and `trainingDoubtsOf` (doubts) for trainings. Pass the record before the edit as `old`: only what changed is questioned. CSV import never applies doubts.
+- Never compare goals with the score team by team: own goals and players switching sides are normal.
+- When a roster changes, votes/comments/goals go through `MatchChecks.onlyRoster`. An award whose value is not in the original roster (old free-text names) must survive an edit: `AwardDropdown.former`.
+- A player without a vote has no entry in `votes`; never save a default one.
 
 ## CSV backup
 - `BackupKind` ([`backup_csv.dart`](lib/services/backup_csv.dart)) lists the files in restore order and recognises them **by header, never by name**: keep the first columns as they are and append new ones at the end, older files must still import.

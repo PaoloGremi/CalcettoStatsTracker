@@ -260,7 +260,7 @@ void main() {
   });
 
   group('a time that is hard to believe', () {
-    const question = 'Il tempo è giusto?';
+    const question = 'È tutto giusto?';
 
     Future<void> tapSave(WidgetTester tester) async {
       await tester.pumpAndSettle(); // il campo attivo si riporta in vista
@@ -305,6 +305,44 @@ void main() {
 
       final saved = verify(() => save(captureAny())).captured.single;
       expect((saved as Training).runSeconds, 25);
+    });
+
+    testWidgets('the same training again is questioned', (tester) async {
+      when(() => getAll()).thenAnswer((_) async => Result.success([_mixed]));
+      await controller.load();
+      await pump(tester,
+          initial: Training(
+              id: 'n',
+              date: _mixed.date,
+              type: TrainingType.running,
+              distanceKm: 5.2,
+              runSeconds: 1600));
+      await tester.tap(find.text('Misto'));
+      await tester.pump();
+      await tester.enterText(find.byKey(_duration), '60');
+      await tapSave(tester);
+      expect(find.textContaining('già un allenamento uguale'), findsOneWidget);
+      verifyNever(() => save(any()));
+    });
+
+    testWidgets('steps that do not add up open the tracker section',
+        (tester) async {
+      await pump(tester,
+          initial: Training(
+              id: 'n',
+              date: DateTime(2026, 10, 1),
+              type: TrainingType.walking,
+              distanceKm: 4,
+              runSeconds: 2760,
+              details: const RunDetails(steps: 5200)));
+      await tester.enterText(find.byKey(const Key('steps_field')), '200000');
+      await tester.tap(find.byKey(const Key('tracker_header')));
+      await tapSave(tester);
+      expect(find.textContaining('200000 passi in 4 km'), findsOneWidget);
+      await tester.tap(find.text('Correggi'));
+      await tester.pumpAndSettle();
+      expect(
+          find.byKey(const Key('steps_field')).hitTestable(), findsOneWidget);
     });
 
     testWidgets('a session of 15 hours is questioned too', (tester) async {
