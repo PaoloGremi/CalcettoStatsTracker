@@ -3,14 +3,21 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:calcetto_tracker/core/di/service_locator.dart';
 import 'package:calcetto_tracker/core/network/openai_service.dart';
 import 'package:calcetto_tracker/core/util/player_lookup.dart';
+import 'package:calcetto_tracker/features/trainings/domain/usecases/get_all_trainings.dart';
+import 'package:calcetto_tracker/services/annual_goals.dart';
+import 'package:calcetto_tracker/services/coach_data.dart';
 import 'package:calcetto_tracker/services/data_service.dart';
+import 'package:calcetto_tracker/services/coach_chat.dart';
 import 'package:calcetto_tracker/screens/api_key_setup_page.dart';
+import 'package:calcetto_tracker/screens/settings_screen.dart' show AppSettings;
 import 'package:calcetto_tracker/models/player_model.dart';
+import 'package:calcetto_tracker/widgets/coach_chart.dart';
+import 'package:calcetto_tracker/widgets/match_ui.dart'
+    show matchLocationLabelOf;
 import 'package:calcetto_tracker/widgets/player_avatar.dart';
-
-import 'package:fl_chart/fl_chart.dart'; // <-- assicurati di avere questo import
 
 // ─── Palette FIFA-style ───────────────────────────────────────────────────────
 class _FifaColors {
@@ -1216,126 +1223,29 @@ class _ChatPageState extends State<_ChatPage> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  // DataService legge sempre live da Hive (nessun caching), quindi i dati
-  // sono aggiornati indipendentemente da quando il Provider è stato creato.
-  String _buildSystemPrompt() {
-    final data = Provider.of<DataService>(context, listen: false);
-    final allPlayers = data.getAllPlayers();
-    final allMatches = data.getAllMatches();
+  // Dati riletti a ogni domanda: sono aggiornati anche se nel frattempo è
+  // stata salvata una partita o un allenamento.
+  Future<String> _buildSystemPrompt(DataService data) async {
+    final today = DateTime.now();
+    final settings = await AppSettings.load();
+    final targets = await AnnualGoalTargets.load(today.year);
+    final trainings = await getIt<GetAllTrainings>()();
+    final mainPlayer = data.getPlayerById(settings.mainPlayerId ?? '');
 
-    String resolveName(String id) => resolvePlayerName(id);
-
-    // Statistiche aggregate per giocatore
-    final playerStats = allPlayers.map((p) {
-      int games = 0, wins = 0, draws = 0, losses = 0, votesCount = 0;
-      double totalVotes = 0;
-      int goalsScored = 0;
-
-      for (final m in allMatches) {
-        final inA = m.teamA.contains(p.id);
-        final inB = m.teamB.contains(p.id);
-        if (!inA && !inB) continue;
-        games++;
-        final myScore = inA ? m.scoreA : m.scoreB;
-        final oppScore = inA ? m.scoreB : m.scoreA;
-        if (myScore > oppScore) {
-          wins++;
-        } else if (myScore == oppScore) {
-          draws++;
-        } else {
-          losses++;
-        }
-        if (m.votes.containsKey(p.id)) {
-          totalVotes += m.votes[p.id]!;
-          votesCount++;
-        }
-        goalsScored += m.goals[p.id] ?? 0;
-      }
-
-      return {
-        'nome': p.name,
-        'ruolo': p.role,
-        'partite_giocate': games,
-        'vittorie': wins,
-        'pareggi': draws,
-        'sconfitte': losses,
-        'win_rate_pct':
-            games > 0 ? (wins / games * 100).toStringAsFixed(1) : '0',
-        'voto_medio': votesCount > 0
-            ? (totalVotes / votesCount).toStringAsFixed(2)
-            : null,
-        'gol_totali': goalsScored,
-        'premi_mvp': p.mvpCount,
-        'premi_combattivo': p.hustleCount,
-        'premi_best_goal': p.bestGoalCount,
-      };
-    }).toList();
-
-    // Partite con nomi risolti (non ID grezzi)
-    final matchesData = allMatches.map((m) {
-      final votesNamed = <String, double>{};
-      for (final entry in m.votes.entries) {
-        final name = resolveName(entry.key);
-        if (name.isNotEmpty) votesNamed[name] = entry.value;
-      }
-      final goalsNamed = <String, int>{};
-      for (final entry in m.goals.entries) {
-        if (entry.value > 0) {
-          final name = resolveName(entry.key);
-          if (name.isNotEmpty) goalsNamed[name] = entry.value;
-        }
-      }
-      final field = data.getFieldById(m.fieldLocation);
-      return {
-        'data': m.date.toIso8601String().substring(0, 10),
-        'campo': field?.name ?? m.fieldLocation,
-        'squadra_bianca':
-            m.teamA.map(resolveName).where((n) => n.isNotEmpty).toList(),
-        'squadra_colorata':
-            m.teamB.map(resolveName).where((n) => n.isNotEmpty).toList(),
-        'risultato': '${m.scoreA}-${m.scoreB}',
-        'voti': votesNamed,
-        'gol': goalsNamed,
-        'MVP': resolveName(m.mvp),
-        'Combattivo': resolveName(m.hustlePlayer),
-        'Gol_piu_bello': resolveName(m.bestGoalPlayer),
-      };
-    }).toList();
-
-    final contextJson = {
-      'statistiche_giocatori': playerStats,
-      'partite': matchesData,
-    };
-
-    return '''
-Sei un esperto di calcetto e data analyst che assiste l'utente nella gestione del proprio gruppo di Calcetto.
-Il tuo obiettivo è:
-- Analizzare i dati dei giocatori registrati nell'app
-- Fornire consigli tecnici
-- Rispondere a domande sulle performance
-
-REGOLE:
-- NON mostrare mai il JSON
-- NON copiare i dati raw nella risposta
-- Usa i dati solo per analisi
-- NON inventare MAI statistiche
-- Se un dato non è presente, dichiaralo brevemente
-- Quando devi mostrare un grafico, restituisci SOLO un JSON come questo:
-
-{
-  "type": "chart",
-  "chartType": "line",
-  "data": [
-    {"x": "Gen", "y": 12},
-    {"x": "Feb", "y": 20}
-  ]
-}
-
-Non includere testo fuori dal JSON.
-
-DATI (NON MOSTRARLI ALL'UTENTE):
-${jsonEncode(contextJson)}
-''';
+    return buildCoachPrompt(
+      data: buildCoachData(
+        players: data.getAllPlayers(),
+        matches: data.getAllMatches(),
+        trainings: trainings.fold((list) => list, (_) => null),
+        goalTargets: targets,
+        today: today,
+        mainPlayer: mainPlayer,
+        nameOf: resolvePlayerName,
+        fieldNameOf: (m) => matchLocationLabelOf(data, m),
+      ),
+      today: today,
+      mainPlayer: mainPlayer?.name,
+    );
   }
 
   void _resetChat() {
@@ -1353,9 +1263,11 @@ ${jsonEncode(contextJson)}
     final text = _messageController.text.trim();
     if (text.isEmpty || _loading) return;
 
+    final data = Provider.of<DataService>(context, listen: false);
     final assistantMessage = _ChatMessage(role: 'assistant', content: '');
+    final history = [..._messages, _ChatMessage(role: 'user', content: text)];
     setState(() {
-      _messages.add(_ChatMessage(role: 'user', content: text));
+      _messages.add(history.last);
       _messages.add(assistantMessage);
       _loading = true;
     });
@@ -1363,14 +1275,11 @@ ${jsonEncode(contextJson)}
     _scrollToBottom();
 
     try {
-      // System prompt rigenerato ad ogni messaggio con dati freschi da Hive
-      final systemPrompt = _buildSystemPrompt();
-      final history = _messages.sublist(0, _messages.length - 1);
+      final systemPrompt = await _buildSystemPrompt(data);
+      if (!mounted) return;
       final apiMessages = [
         {'role': 'system', 'content': systemPrompt},
-        ...history
-            .where((m) => m.role == 'user' || m.role == 'assistant')
-            .map((m) => {'role': m.role, 'content': m.content}),
+        for (final m in history) ...m.toApi(),
       ];
 
       final responseBuffer = StringBuffer();
@@ -1380,36 +1289,20 @@ ${jsonEncode(contextJson)}
       );
 
       await for (final delta in stream) {
-        // Accumula sempre il testo durante lo streaming
         responseBuffer.write(delta);
-        if (mounted) {
-          setState(() => assistantMessage.content = responseBuffer.toString());
-          _scrollToBottom();
-        }
+        if (!mounted) return;
+        setState(() => assistantMessage
+            .show(parseCoachReply(responseBuffer.toString(), streaming: true)));
+        _scrollToBottom();
       }
 
-      // --- PARSE JSON PER GRAFICO (a risposta completa) ---
-      final fullResponse = responseBuffer.toString().trim();
-      try {
-        final jsonData = jsonDecode(fullResponse);
-        if (jsonData is Map && jsonData["type"] == "chart") {
-          // È un grafico: svuota il testo e imposta i dati del grafico
-          if (mounted) {
-            setState(() {
-              assistantMessage.content = '';
-              assistantMessage.chartType = jsonData["chartType"] as String?;
-              assistantMessage.chartData =
-                  List<Map<String, dynamic>>.from(jsonData["data"]);
-            });
-          }
+      if (!mounted) return;
+      setState(() {
+        assistantMessage.show(parseCoachReply(responseBuffer.toString()));
+        if (assistantMessage.isEmpty) {
+          assistantMessage.content = '(nessuna risposta)';
         }
-      } catch (_) {
-        // Non è JSON → risposta testuale normale, non fare nulla
-      }
-
-      if (fullResponse.isEmpty) {
-        setState(() => assistantMessage.content = '(nessuna risposta)');
-      }
+      });
     } on OpenAiException catch (e) {
       _showError(e.statusCode != null
           ? 'Errore API: ${e.statusCode}'
@@ -1424,9 +1317,12 @@ ${jsonEncode(contextJson)}
   }
 
   void _showError(String message) {
+    if (!mounted) return;
     setState(() {
-      if (_messages.isNotEmpty && _messages.last.content.isEmpty) {
+      if (_messages.last.isEmpty) {
         _messages.removeLast();
+      } else {
+        _messages.last.chartPending = false;
       }
       _messages.add(_ChatMessage(role: 'error', content: message));
       _loading = false;
@@ -1512,13 +1408,14 @@ ${jsonEncode(contextJson)}
                 controller: _scrollController,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                itemCount: _messages.length +
-                    (_loading && _messages.last.content.isEmpty ? 1 : 0),
+                itemCount: _messages.length,
                 itemBuilder: (context, index) {
-                  if (index == _messages.length) {
-                    return const _TypingIndicator();
-                  }
-                  return _MessageBubble(message: _messages[index]);
+                  final message = _messages[index];
+                  // Finché non c'è niente da leggere, al posto della bolla
+                  // vuota si vede che il coach sta lavorando.
+                  return message.isEmpty
+                      ? _TypingIndicator(chart: message.chartPending)
+                      : _MessageBubble(message: message);
                 },
               ),
             ),
@@ -1704,10 +1601,20 @@ class _MessageBubble extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Testo normale
                   if (message.content.isNotEmpty)
-                    Text(
-                      message.content,
+                    Text.rich(
+                      TextSpan(children: [
+                        if (isUser || isError)
+                          TextSpan(text: message.content)
+                        else
+                          for (final span in coachTextSpans(message.content))
+                            TextSpan(
+                              text: span.text,
+                              style: span.bold
+                                  ? const TextStyle(fontWeight: FontWeight.w700)
+                                  : null,
+                            ),
+                      ]),
                       style: TextStyle(
                         color: isError
                             ? Colors.red.shade300
@@ -1716,15 +1623,23 @@ class _MessageBubble extends StatelessWidget {
                         height: 1.5,
                       ),
                     ),
-
-                  // --- GRAFICO ---
-                  if (message.chartData != null) ...[
-                    const SizedBox(height: 12),
-                    _ChartWidget(
-                      type: message.chartType!,
-                      data: message.chartData!,
-                    ),
+                  for (final (i, chart) in message.charts.indexed) ...[
+                    if (i > 0 || message.content.isNotEmpty)
+                      const SizedBox(height: 12),
+                    CoachChartView(chart: chart),
                   ],
+                  if (message.chartPending)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Sto preparando il grafico…',
+                        style: TextStyle(
+                          color: _FifaColors.textSecondary,
+                          fontSize: 12.5,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -1736,69 +1651,6 @@ class _MessageBubble extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-class _ChartWidget extends StatelessWidget {
-  final String type;
-  final List<Map<String, dynamic>> data;
-
-  const _ChartWidget({required this.type, required this.data});
-
-  @override
-  Widget build(BuildContext context) {
-    switch (type) {
-      case "line":
-        return SizedBox(
-          height: 240,
-          child: LineChart(
-            LineChartData(
-              titlesData: const FlTitlesData(show: false),
-              borderData: FlBorderData(show: false),
-              lineBarsData: [
-                LineChartBarData(
-                  isCurved: true,
-                  barWidth: 3,
-                  color: Colors.greenAccent,
-                  spots: data.asMap().entries.map(
-                    (e) {
-                      final i = e.key.toDouble();
-                      final y = (e.value["y"] as num).toDouble();
-                      return FlSpot(i, y);
-                    },
-                  ).toList(),
-                ),
-              ],
-            ),
-          ),
-        );
-
-      case "bar":
-        return SizedBox(
-          height: 240,
-          child: BarChart(
-            BarChartData(
-              titlesData: const FlTitlesData(show: false),
-              borderData: FlBorderData(show: false),
-              barGroups: data.asMap().entries.map(
-                (e) {
-                  final i = e.key.toDouble();
-                  final y = (e.value["y"] as num).toDouble();
-                  return BarChartGroupData(
-                    x: i.toInt(),
-                    barRods: [
-                      BarChartRodData(toY: y, color: Colors.greenAccent)
-                    ],
-                  );
-                },
-              ).toList(),
-            ),
-          ),
-        );
-
-      default:
-        return const Text("Grafico non supportato");
-    }
   }
 }
 
@@ -1833,7 +1685,9 @@ class _Avatar extends StatelessWidget {
 }
 
 class _TypingIndicator extends StatefulWidget {
-  const _TypingIndicator();
+  const _TypingIndicator({this.chart = false});
+
+  final bool chart;
 
   @override
   State<_TypingIndicator> createState() => _TypingIndicatorState();
@@ -1894,9 +1748,9 @@ class _TypingIndicatorState extends State<_TypingIndicator>
                   ),
                 ),
                 const SizedBox(width: 8),
-                const Text(
-                  'ANALISI IN CORSO',
-                  style: TextStyle(
+                Text(
+                  widget.chart ? 'PREPARO IL GRAFICO' : 'ANALISI IN CORSO',
+                  style: const TextStyle(
                     color: _FifaColors.textSecondary,
                     fontSize: 10,
                     letterSpacing: 1.5,
@@ -2021,13 +1875,35 @@ class _InputBar extends StatelessWidget {
 class _ChatMessage {
   final String role;
   String content;
-
-  // NUOVI CAMPI PER I GRAFICI
-  String? chartType; // "line", "bar", etc.
-  List<Map<String, dynamic>>? chartData;
+  List<CoachChart> charts = const [];
+  bool chartPending = false;
 
   _ChatMessage({
     required this.role,
     required this.content,
   });
+
+  bool get isEmpty => content.isEmpty && charts.isEmpty;
+
+  void show(CoachReply reply) {
+    content = [reply.text, reply.notice ?? '']
+        .where((part) => part.isNotEmpty)
+        .join('\n\n');
+    charts = reply.charts;
+    chartPending = reply.chartPending;
+  }
+
+  /// Il messaggio come lo rivede il modello. I grafici tornano a parole, in
+  /// una nota a parte: rimandare il JSON lo inviterebbe a usarlo ancora.
+  Iterable<Map<String, String>> toApi() sync* {
+    if (role != 'user' && role != 'assistant') return;
+    if (content.isNotEmpty) yield {'role': role, 'content': content};
+    for (final chart in charts) {
+      yield {
+        'role': 'system',
+        'content': "Nota dell'app: nella risposta qui sopra l'utente ha visto "
+            'un ${chart.describe()}.',
+      };
+    }
+  }
 }

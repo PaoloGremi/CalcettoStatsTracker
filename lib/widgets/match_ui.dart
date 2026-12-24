@@ -11,9 +11,13 @@ import '../theme/app_theme.dart';
 
 /// Nome del campo: `match.fieldLocation` è l'id di un `FieldModel`, oppure
 /// un'etichetta libera nei dati più vecchi.
-String matchLocationLabel(BuildContext context, MatchModel match) {
-  final field = Provider.of<DataService>(context, listen: false)
-      .getFieldById(match.fieldLocation);
+String matchLocationLabel(BuildContext context, MatchModel match) =>
+    matchLocationLabelOf(
+        Provider.of<DataService>(context, listen: false), match);
+
+/// Come [matchLocationLabel], per chi non ha un `BuildContext` a portata.
+String matchLocationLabelOf(DataService data, MatchModel match) {
+  final field = data.getFieldById(match.fieldLocation);
   if (field != null) return field.name;
   return match.fieldLocation == 'Other'
       ? 'Campo Sportivo'

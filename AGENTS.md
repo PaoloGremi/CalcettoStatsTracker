@@ -46,6 +46,12 @@ Mutations (`add`/`update`/`delete`) in [`PlayerRepositoryImpl`](lib/features/pla
 - Profile and annual goals go through the key whitelist in `BackupSettings`; the OpenAI key must never be exported. Photos are not in the backup, only their path.
 - On web there are no file paths: read `bytes`, and export with a download. On iPad sharing needs `sharePositionOrigin`.
 
+## AI coach chat
+- [`coach_chat.dart`](lib/services/coach_chat.dart) (pure) holds the prompt (`buildCoachPrompt`) and reads the replies (`parseCoachReply`). The default answer is plain text; a chart only when the user explicitly asks. Never add an unconditional "only JSON" line to the prompt: the model applies it to every answer.
+- The model does not always respect the format: show only what `parseCoachReply` returns, also while streaming (`streaming: true`), never the raw reply. An unreadable value makes the chart fail with a notice, it is never replaced.
+- [`coach_data.dart`](lib/services/coach_data.dart) (pure) decides what the model receives. Totals are computed there with `PlayerStatsSummary`, `AnnualGoals` and `TrainingStats`, so they match the other screens: do not leave counting to the model. Leave a missing value out, never send a zero for it. Explain every new key in the prompt legend. Photos and birth date are never sent.
+- Charts go back in the history as words (`CoachChart.describe()`), not as JSON and not as an empty message.
+
 ## Error handling pattern
 Operations that can fail return `Result<T>` (a custom sealed class in [`lib/core/error/result.dart`](lib/core/error/result.dart)), not exceptions or `Either`. Use `.fold(onSuccess, onFailure)` to consume. Do not throw across layer boundaries — catch at the repository boundary and wrap in `CacheFailure`/`NetworkFailure`/`ValidationFailure`.
 
