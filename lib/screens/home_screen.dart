@@ -12,6 +12,7 @@ import '../core/util/seasonal_theme.dart';
 import '../services/annual_goals.dart';
 import '../services/data_service.dart';
 import '../services/festive_event.dart';
+import '../services/match_news.dart';
 import '../theme/app_theme.dart';
 import '../theme/theme_controller.dart';
 import '../features/players/presentation/pages/players_page.dart';
@@ -1335,81 +1336,29 @@ class _AiNewsService {
   /// DataService legge sempre live da Hive (nessun caching), quindi i dati
   /// sono aggiornati indipendentemente da quando il Provider è stato creato.
   static Future<List<String>> generateAiNews(DataService data) async {
-    final apiKey = await _openAiService.readApiKey();
-    if (apiKey == null || apiKey.isEmpty) return [];
-
-    final players = data.getAllPlayers();
-    final matches = data.getAllMatches();
-
-    if (players.isEmpty) return [];
-
-    String resolveName(String id) => resolvePlayerName(id);
-
-    final buffer = StringBuffer();
-    buffer.writeln('GIOCATORI REGISTRATI:');
-    for (final p in players.take(12)) {
-      int gol = 0, pg = 0, vinte = 0, mvp = p.mvpCount;
-      double totalVoto = 0;
-      int nVoti = 0;
-      for (final m in matches) {
-        final inA = m.teamA.contains(p.id);
-        final inB = m.teamB.contains(p.id);
-        if (!inA && !inB) continue;
-        pg++;
-        if (m.scoreA != m.scoreB &&
-            ((inA && m.scoreA > m.scoreB) || (inB && m.scoreB > m.scoreA))) {
-          vinte++;
-        }
-        gol += (m.goals[p.id] ?? 0);
-        if (m.votes.containsKey(p.id)) {
-          totalVoto += m.votes[p.id]!;
-          nVoti++;
-        }
-      }
-      final voto = nVoti > 0 ? (totalVoto / nVoti).toStringAsFixed(1) : '—';
-      buffer.writeln(
-          '- ${p.name} (${p.role}): ${pg}PG $vinte W, $gol gol, $mvp MVP, voto medio $voto');
-    }
-
-    if (matches.isNotEmpty) {
-      buffer.writeln('\nULTIME PARTITE:');
-      for (final m in matches.take(5)) {
-        // già ordinate desc per data
-        final scoreStr = '${m.scoreA}–${m.scoreB}';
-        final teamA =
-            m.teamA.map(resolveName).where((n) => n.isNotEmpty).join(', ');
-        final teamB =
-            m.teamB.map(resolveName).where((n) => n.isNotEmpty).join(', ');
-        buffer.writeln(
-            '- Squadra Bianca ($teamA) $scoreStr Squadra Colorata ($teamB)');
-      }
-    }
-
-    final prompt = '''
-Sei il ticker di Sky Sport 24. Basandoti SOLO sui seguenti dati reali di una lega di calcetto amatoriale,
-genera ESATTAMENTE 15 titoli brevi (max 22 parole ciascuno) stile breaking news / ticker TV sportivo.
-Mix consigliato: 5 risultati/statistiche, 5 classifiche/record, 5 gossip/curiosità (inventato ma ispirato ai dati veri e messi in ordine random).
-Usa tono giornalistico-sportivo italiano. NO emoji. Separa ogni titolo con il carattere | su una sola riga.
-
-DATI:
-${buffer.toString()}
-
-RISPOSTA (solo i titoli separati da |, nessuna numerazione):''';
-
     try {
+      final apiKey = await _openAiService.readApiKey();
+      if (apiKey == null || apiKey.isEmpty) return [];
+
+      final prompt = buildNewsPrompt(
+        players: data.getAllPlayers(),
+        matches: data.getAllMatches(),
+        today: DateTime.now(),
+        nameOf: resolvePlayerName,
+      );
+      if (prompt == null) return [];
+
       final text = await _openAiService.chatCompletion(
         apiKey: apiKey,
-        maxTokens: 300,
+        // Largo apposta: 15 titoli ne usano circa 600, e un limite troppo
+        // stretto li taglia a metà.
+        maxTokens: 1500,
+        timeout: const Duration(seconds: 30),
         messages: [
           {'role': 'user', 'content': prompt}
         ],
       );
-      return text
-          .split('|')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .map((s) => '🤖 $s')
-          .toList();
+      return parseNews(text).map((s) => '🤖 $s').toList();
     } catch (_) {
       return [];
     }
@@ -1430,6 +1379,7 @@ class _SmartNewsTickerState extends State<SmartNewsTicker>
     with SingleTickerProviderStateMixin {
   List<String> _items = [];
   bool _loading = true;
+  bool _sheetOpen = false;
 
   late AnimationController _controller;
   double _textWidth = 0;
@@ -1449,14 +1399,17 @@ class _SmartNewsTickerState extends State<SmartNewsTicker>
   Future<void> _loadNews() async {
     final data = Provider.of<DataService>(context, listen: false);
 
-    // Carica news reali e news AI in parallelo
-    final results = await Future.wait([
-      _FootballNewsService.fetchLatestNews(),
-      _AiNewsService.generateAiNews(data),
-    ]);
+    // Partono insieme, ma i titoli AI possono metterci di più: intanto si
+    // leggono le notizie vere.
+    final aiFuture = _AiNewsService.generateAiNews(data);
+    final realNews = await _FootballNewsService.fetchLatestNews();
+    _showNews(realNews, const []);
+    final aiNews = await aiFuture;
+    if (aiNews.isNotEmpty) _showNews(realNews, aiNews);
+  }
 
-    final realNews = results[0];
-    final aiNews = results[1];
+  void _showNews(List<String> realNews, List<String> aiNews) {
+    if (!mounted) return;
 
     // Intercala: 1 reale, 2 AI, 1 reale, 2 AI...
     final mixed = <String>[];
@@ -1473,7 +1426,6 @@ class _SmartNewsTickerState extends State<SmartNewsTicker>
       }
     }
 
-    if (!mounted) return;
     setState(() {
       _items =
           mixed.isEmpty ? ['⚽ Nessuna notizia disponibile al momento'] : mixed;
@@ -1483,7 +1435,7 @@ class _SmartNewsTickerState extends State<SmartNewsTicker>
   }
 
   void _startMarquee() {
-    if (_items.isEmpty) return;
+    if (!mounted || _items.isEmpty) return;
     final tp = TextPainter(
       text: TextSpan(
         text: _singlePassText,
@@ -1495,8 +1447,11 @@ class _SmartNewsTickerState extends State<SmartNewsTicker>
     )..layout(maxWidth: double.infinity);
     _textWidth = tp.width;
     final durationMs = (_textWidth / _pxPerSec * 1000).round();
-    _controller.duration = Duration(milliseconds: durationMs);
-    _controller.repeat();
+    _controller
+      ..reset()
+      ..duration = Duration(milliseconds: durationMs);
+    // Con il giornale aperto resta fermo: riparte alla chiusura.
+    if (!_sheetOpen) _controller.repeat();
   }
 
   @override
@@ -1508,12 +1463,14 @@ class _SmartNewsTickerState extends State<SmartNewsTicker>
   void _openNewsSheet() {
     if (_items.isEmpty) return;
     _controller.stop();
+    _sheetOpen = true;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _NewsJournalSheet(items: _items),
     ).whenComplete(() {
+      _sheetOpen = false;
       if (mounted) _controller.repeat();
     });
   }

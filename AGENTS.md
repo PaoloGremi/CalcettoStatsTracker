@@ -52,6 +52,9 @@ Mutations (`add`/`update`/`delete`) in [`PlayerRepositoryImpl`](lib/features/pla
 - [`coach_data.dart`](lib/services/coach_data.dart) (pure) decides what the model receives. Totals are computed there with `PlayerStatsSummary`, `AnnualGoals` and `TrainingStats`, so they match the other screens: do not leave counting to the model. Leave a missing value out, never send a zero for it. Explain every new key in the prompt legend. Photos and birth date are never sent.
 - Charts go back in the history as words (`CoachChart.describe()`), not as JSON and not as an empty message.
 
+## AI news ticker (home)
+- [`match_news.dart`](lib/services/match_news.dart) (pure) builds the prompt from `Leaderboard`, never from a slice of `getAllPlayers()` (Hive order is arbitrary). Match comments and trainings are not sent here, only to the coach. The RSS news show first; the AI titles are added when they arrive.
+
 ## Error handling pattern
 Operations that can fail return `Result<T>` (a custom sealed class in [`lib/core/error/result.dart`](lib/core/error/result.dart)), not exceptions or `Either`. Use `.fold(onSuccess, onFailure)` to consume. Do not throw across layer boundaries — catch at the repository boundary and wrap in `CacheFailure`/`NetworkFailure`/`ValidationFailure`.
 
